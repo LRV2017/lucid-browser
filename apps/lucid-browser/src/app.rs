@@ -1278,7 +1278,19 @@ impl LucidApp {
         }
         ui.label(RichText::new(format!("{} network requests blocked this session", self.adblocker.blocked_count()))
             .size(11.0).color(palette.good));
-        ui.label(RichText::new("Uses EasyList, EasyPrivacy and uBlock-compatible network filters. Cosmetic hiding and scriptlet injection are not enabled yet.")
+        let filter_list_status = if !self.adblocker.filter_lists_ready() {
+            "Loading filter lists; built-in fallback rules remain active.".to_owned()
+        } else {
+            let count = self.adblocker.active_filter_list_count();
+            if count == 0 {
+                "Online filter lists unavailable; built-in fallback rules are active.".to_owned()
+            } else {
+                format!("{count} network filter lists active; refreshed at launch.")
+            }
+        };
+        ui.label(RichText::new(filter_list_status)
+            .size(11.0).color(palette.muted));
+        ui.label(RichText::new("Includes EasyList, EasyPrivacy and uBlock Origin core, privacy, badware, unbreak, quick-fix and resource-abuse network rules. Cosmetic hiding and scriptlet injection are not enabled yet.")
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
