@@ -9,6 +9,20 @@ use cef::{*, ImplBrowser, ImplRequest};
 use super::adblock::AdBlockService;
 use super::BrowserEvent;
 
+fn cef_string_to_utf8(value: &CefString) -> String {
+    let utf16 = CefStringUtf16::from(value);
+    CefStringUtf8::from(&utf16).to_string()
+}
+
+fn is_http_url(value: &str) -> bool {
+    let value = value.trim();
+    ["http://", "https://"].iter().any(|scheme| {
+        value
+            .get(..scheme.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+    })
+}
+
 #[derive(Clone)]
 pub struct CefCallbacks {
     pub tab_id: u64,
@@ -116,16 +130,35 @@ wrap_request_handler! {
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _request: Option<&mut Request>,
             _is_navigation: i32,
             _is_download: i32,
             request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
+            let initiator = request_initiator
+                .map(cef_string_to_utf8)
+                .unwrap_or_default();
+
+            // CEF's initiator is optional. If it is absent, use the requesting frame's
+            // document URL rather than letting the filter engine mistake the target resource
+            // for its own initiator (which incorrectly makes third-party requests first-party).
+            let source_url = if is_http_url(&initiator) {
+                initiator
+            } else {
+                frame
+                    .map(|frame| {
+                        let frame_url = frame.url();
+                        cef_string_to_utf8(&frame_url)
+                    })
+                    .filter(|url| is_http_url(url))
+                    .unwrap_or_default()
+            };
+
             Some(LucidResourceRequestHandler::new(
                 self.adblocker.clone(),
-                request_initiator.map(|value| value.to_string()).unwrap_or_default(),
+                source_url,
             ))
         }
     }
@@ -150,12 +183,10 @@ wrap_resource_request_handler! {
             };
 
             let cef_url = request.url();
-            let utf16_url = CefStringUtf16::from(&cef_url);
-            let url = CefStringUtf8::from(&utf16_url).to_string();
+            let url = cef_string_to_utf8(&cef_url);
 
             let cef_method = request.method();
-            let utf16_method = CefStringUtf16::from(&cef_method);
-            let method = CefStringUtf8::from(&utf16_method).to_string();
+            let method = cef_string_to_utf8(&cef_method);
             let cef_type = format!("{:?}", request.resource_type());
             let request_type = match cef_type.as_str() {
                 "RT_MAIN_FRAME" | "RT_NAVIGATION_PRELOAD_MAIN_FRAME" => "main_frame",
