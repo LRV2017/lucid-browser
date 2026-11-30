@@ -19,7 +19,7 @@ sysinfo = "0.40.4"
 adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-cef = { version = "156.7.0", default-features = false, features = ["sandbox", "resources"] }
+cef = { version = "158.0.0", default-features = false, features = ["sandbox", "resources"] }
 cef-dll-sys = { version = "156.7.0", features = ["sandbox"] }
 raw-window-handle = "0.6.2"
 windows = { version = "0.62.2", features = ["Win32_Foundation"] }
