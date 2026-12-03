@@ -11,6 +11,7 @@ pub mod html;
 pub mod layout;
 pub mod style;
 pub mod origin;
+pub mod events;
 
 use std::collections::BTreeMap;
 
