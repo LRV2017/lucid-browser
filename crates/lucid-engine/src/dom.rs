@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::fmt;
+use crate::events::EventTarget;
 
 pub type NodeRef = Rc<RefCell<Node>>;
 
@@ -17,6 +18,7 @@ pub struct Node {
     pub kind: NodeKind,
     pub parent: Option<Weak<RefCell<Node>>>,
     pub children: Vec<NodeRef>,
+    pub event_target: EventTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +40,12 @@ impl std::error::Error for DomError {}
 
 impl Node {
     pub fn new(kind: NodeKind) -> NodeRef {
-        Rc::new(RefCell::new(Self { kind, parent: None, children: Vec::new() }))
+        Rc::new(RefCell::new(Self {
+            kind,
+            parent: None,
+            children: Vec::new(),
+            event_target: EventTarget::new(),
+        }))
     }
 
     /// Append a child, moving it from its previous parent if necessary.
@@ -54,6 +61,7 @@ impl Node {
         }
 
         Self::detach(&child);
+        Self::link_event_parent(parent, &child)?;
         child.borrow_mut().parent = Some(Rc::downgrade(parent));
         parent.borrow_mut().children.push(child);
         Ok(())
@@ -94,6 +102,7 @@ impl Node {
         }
 
         Self::detach(&child);
+        Self::link_event_parent(parent, &child)?;
         let adjusted_index = index.min(parent.borrow().children.len());
         child.borrow_mut().parent = Some(Rc::downgrade(parent));
         parent.borrow_mut().children.insert(adjusted_index, child);
@@ -102,14 +111,29 @@ impl Node {
 
     pub fn detach(node: &NodeRef) -> bool {
         let parent = node.borrow().parent.as_ref().and_then(Weak::upgrade);
+        let event_target = node.borrow().event_target.clone();
         let Some(parent) = parent else {
             node.borrow_mut().parent = None;
+            let _ = event_target.set_parent(None);
             return false;
         };
 
         parent.borrow_mut().children.retain(|child| !Rc::ptr_eq(child, node));
         node.borrow_mut().parent = None;
+        let _ = event_target.set_parent(None);
         true
+    }
+
+    fn link_event_parent(parent: &NodeRef, child: &NodeRef) -> Result<(), DomError> {
+        let parent_target = parent.borrow().event_target.clone();
+        let child_target = child.borrow().event_target.clone();
+        child_target
+            .set_parent(Some(&parent_target))
+            .map_err(|_| DomError::HierarchyRequest)
+    }
+
+    pub fn event_target(node: &NodeRef) -> EventTarget {
+        node.borrow().event_target.clone()
     }
 
     pub fn parent(node: &NodeRef) -> Option<NodeRef> {
@@ -348,6 +372,24 @@ mod tests {
         assert!(Node::parent(&child).is_none());
         Node::set_text_content(&child, "updated detached node").unwrap();
         assert_eq!(Node::text_content(&child), "updated detached node");
+    }
+
+    #[test]
+    fn events_bubble_through_the_same_parent_chain_as_dom_nodes() {
+        let document = Document::default();
+        let root = element("main");
+        let button = element("button");
+        Node::append(&document.root, root.clone());
+        Node::append(&root, button.clone());
+
+        let calls = Rc::new(RefCell::new(0));
+        let observed = calls.clone();
+        Node::event_target(&root).add_event_listener("click", false, false, move |_| {
+            *observed.borrow_mut() += 1;
+        });
+        let mut event = crate::events::Event::new("click", true, true);
+        Node::event_target(&button).dispatch_event(&mut event).unwrap();
+        assert_eq!(*calls.borrow(), 1);
     }
 
     #[test]
