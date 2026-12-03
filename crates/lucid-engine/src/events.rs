@@ -202,13 +202,15 @@ impl EventTarget {
 
     pub fn remove_event_listener(&self, event_type: &str, listener_id: u64) -> bool {
         let mut borrowed = self.inner.borrow_mut();
-        let Some(listeners) = borrowed.listeners.get_mut(event_type) else {
-            return false;
+        let (removed, is_empty) = {
+            let Some(listeners) = borrowed.listeners.get_mut(event_type) else {
+                return false;
+            };
+            let before = listeners.len();
+            listeners.retain(|listener| listener.id != listener_id);
+            (listeners.len() != before, listeners.is_empty())
         };
-        let before = listeners.len();
-        listeners.retain(|listener| listener.id != listener_id);
-        let removed = listeners.len() != before;
-        if listeners.is_empty() {
+        if is_empty {
             borrowed.listeners.remove(event_type);
         }
         removed
