@@ -30,6 +30,8 @@ The checkboxes above describe implemented foundations only. The current renderer
 
 ## Phase 2 — HTML, DOM and events
 
+- [x] Add mutable DOM node/document primitives for tree reparenting, cycle checks, attributes, text content and basic ID/tag queries.
+- [x] Add standalone event dispatch with capture/target/bubble phases, once/removal/cancellation/propagation controls and event-target ancestry linked to DOM node ancestry.
 - [ ] WHATWG HTML tokenizer and tree builder, including implied end tags, foster parenting, adoption agency, templates and foreign content.
 - [ ] Live DOM nodes, collections, attributes, text mutation and document lifecycle.
 - [ ] Web IDL bindings, EventTarget, capturing/bubbling, focus, input, keyboard and pointer event dispatch.
@@ -59,6 +61,8 @@ The checkboxes above describe implemented foundations only. The current renderer
 
 ## Phase 5 — Networking and storage
 
+- [x] Add tuple-origin parsing, same-origin comparison, basic potentially-trustworthy checks and a limited CORS response-header decision helper.
+- [x] Add a first active mixed-content subresource check for HTTPS documents.
 - [ ] Centralize all fetches through the Lucid network service and one origin-aware request policy.
 - [ ] HTTP/1.1 pooling, HTTP/2, HTTP/3/QUIC, Brotli/Zstandard, cache directives, ETag revalidation and cache eviction.
 - [ ] TLS verification, HSTS, certificate UX, system/PAC/SOCKS proxies and DoH policy.
