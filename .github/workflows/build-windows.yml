@@ -15,9 +15,9 @@ permissions:
 
 jobs:
   build-windows:
-    name: Test and build Windows x64 with Chromium
+    name: Test and build independent Lucid engine (Windows x64)
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -25,64 +25,29 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Initialize MSVC compiler environment
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Install Chromium native build tools
-        shell: pwsh
-        run: |
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
-            choco install ninja --yes --no-progress
-          }
-          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-            choco install cmake --yes --no-progress
-          }
-
       - name: Run engine and application tests
         run: cargo test --workspace --all-targets
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Build Lucid Chromium client and launcher
+      - name: Build independent Lucid browser
         run: cargo build --release --package lucid-browser
 
-      - name: Bundle portable Chromium runtime
-        run: cargo run --release --package lucid-browser --bin package-cef -- dist
-
-      - name: Verify Chromium runtime and sandbox bootstrap
+      - name: Prepare portable Lucid distribution
         shell: pwsh
         run: |
-          $required = @(
-            "dist/lucid_browser.exe",
-            "dist/lucid_browser.dll",
-            "dist/libcef.dll",
-            "dist/icudtl.dat",
-            "dist/resources.pak",
-            "dist/locales"
-          )
-          foreach ($path in $required) {
-            if (-not (Test-Path $path)) {
-              throw "Required packaged Chromium runtime file is missing: $path"
-            }
-          }
-
-      - name: Prepare portable Chromium browser ZIP
-        shell: pwsh
-        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/lucid-browser.exe dist/lucid-browser.exe
           Copy-Item README.md dist/README.txt
           Copy-Item LICENSE dist/LICENSE.txt
           Copy-Item THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.txt
-
           Compress-Archive -Path dist/* -DestinationPath Lucid-Browser-Windows-x64.zip -Force
 
-      - name: Upload Windows Chromium executable and ZIP
+      - name: Upload independent Lucid browser
         uses: actions/upload-artifact@v7
         with:
           name: Lucid-Browser-Windows-x64
-          path: |
-            dist/lucid_browser.exe
-            dist/lucid_browser.dll
-            Lucid-Browser-Windows-x64.zip
+          path: Lucid-Browser-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
