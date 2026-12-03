@@ -1347,11 +1347,12 @@ fn load_page(
 
     if is_web_url(url) {
         let base = reqwest::Url::parse(url).map_err(|error| format!("Invalid page URL: {error}"))?;
+        let source_origin = lucid_engine::origin::Origin::from_url(&base).ok();
         let loader = ResourceLoader::new(MAX_IMAGE_RESOURCE_BYTES)
             .map_err(|error| format!("Could not initialize Lucid's resource loader: {error}"))?;
 
         // Resource discovery and request classification are performed by Lucid.
-        // Every fetched stylesheet/image passes through Lucid's request filter first.
+        // HTTPS documents must not fetch active HTTP subresources.
         let references = discover_document_resources(&document, &base);
         let mut image_count = 0usize;
         for reference in references {
@@ -1363,6 +1364,12 @@ fn load_page(
                 ResourceKind::Video | ResourceKind::Audio | ResourceKind::Track => "media",
                 ResourceKind::Other => "other",
             };
+            if source_origin
+                .as_ref()
+                .is_some_and(|origin| origin.is_mixed_content_destination(&reference.url))
+            {
+                continue;
+            }
             if adblocker.should_block(reference.url.as_str(), url, request_type, "GET") {
                 continue;
             }
