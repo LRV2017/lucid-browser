@@ -2,18 +2,12 @@
 mod adblock;
 #[path = "downloads.rs"]
 mod downloads;
-#[cfg(target_os = "windows")]
-#[path = "cef_host.rs"]
-pub(crate) mod cef_host;
 #[path = "performance.rs"]
 mod performance;
 #[path = "persistence.rs"]
 mod persistence;
 #[path = "protection.rs"]
 mod protection;
-
-#[cfg(target_os = "windows")]
-use cef::{ImplBrowser, ImplBrowserHost, ImplFrame};
 
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2};
 use downloads::{DownloadUpdate, run_download};
@@ -99,23 +93,11 @@ struct Tab {
     loading: bool,
     pinned: bool,
     discarded: bool,
-    #[cfg(target_os = "windows")]
-    cef_browser: Option<cef::Browser>,
-    #[cfg(target_os = "windows")]
-    cef_client: Option<cef::Client>,
-    #[cfg(target_os = "windows")]
-    cef_child_hwnd: Option<isize>,
 }
 
 impl Tab {
     fn new(id: u64, workspace: String) -> Self {
         Self { id, workspace, title: "New tab".into(), url: "lucid://home".into(), page: None, error: None, history: vec!["lucid://home".into()], history_index: 0, request_generation: 0, loading: false, pinned: false, discarded: false,
-            #[cfg(target_os = "windows")]
-            cef_browser: None,
-            #[cfg(target_os = "windows")]
-            cef_client: None,
-            #[cfg(target_os = "windows")]
-            cef_child_hwnd: None,
         }
     }
 }
@@ -123,9 +105,6 @@ impl Tab {
 enum BrowserEvent {
     PageLoaded { tab_id: u64, generation: u64, page: LoadedPage },
     NavigationFailed { tab_id: u64, generation: u64, message: String },
-    CefAddressChanged { tab_id: u64, url: String },
-    CefTitleChanged { tab_id: u64, title: String },
-    FocusAddressBar,
 }
 
 struct DownloadItem {
@@ -148,11 +127,6 @@ struct LucidApp {
     tx: Sender<BrowserEvent>,
     rx: Receiver<BrowserEvent>,
     image_textures: BTreeMap<(u64, String), egui::TextureHandle>,
-    cef_view_rect: Option<egui::Rect>,
-    #[cfg(target_os = "windows")]
-    parent_hwnd: Option<isize>,
-    #[cfg(target_os = "windows")]
-    cef_app: Option<cef::App>,
     status: String,
     show_library: bool,
     show_settings: bool,
@@ -205,11 +179,6 @@ impl Default for LucidApp {
             theme, tabs, active_tab: 0, next_tab_id: 100, next_request_generation: 1,
             address, address_focus_requested: false, tx, rx,
             image_textures: BTreeMap::new(),
-            cef_view_rect: None,
-            #[cfg(target_os = "windows")]
-            parent_hwnd: None,
-            #[cfg(target_os = "windows")]
-            cef_app: None,
             status: "Your browser, in its natural state.".into(),
             show_library: false, show_settings: false, show_history: false,
             show_gx_control: false, show_mods: false, show_corner: false, show_downloads: false,
@@ -226,28 +195,6 @@ impl Default for LucidApp {
 }
 
 impl LucidApp {
-    #[cfg(target_os = "windows")]
-    fn new(
-        cc: &eframe::CreationContext<'_>,
-        main_args: &cef::MainArgs,
-        sandbox_info: *mut u8,
-    ) -> Result<Self, String> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        let handle = cc.window_handle().map_err(|error| format!("Could not access Lucid's native window: {error}"))?;
-        let parent_hwnd = match handle.as_raw() {
-            RawWindowHandle::Win32(handle) => handle.hwnd.get(),
-            _ => return Err("Lucid's Chromium host currently requires a Win32 window handle.".into()),
-        };
-
-        let cef_app = cef_host::initialize(cc.egui_ctx.clone(), main_args, sandbox_info)?;
-        let mut app = Self::default();
-        app.parent_hwnd = Some(parent_hwnd);
-        app.cef_app = Some(cef_app);
-        Ok(app)
-    }
-
-    #[cfg(not(target_os = "windows"))]
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self::default()
     }
@@ -316,13 +263,6 @@ impl LucidApp {
         for tab in self.tabs.iter_mut() {
             if tab.id != active_id && !tab.pinned {
                 if tab.page.take().is_some() { slept += 1; }
-                #[cfg(target_os = "windows")]
-                if let Some(browser) = tab.cef_browser.take() {
-                    if let Some(host) = browser.host() { host.close_browser(1); }
-                    tab.cef_client = None;
-                    tab.cef_child_hwnd = None;
-                    slept += 1;
-                }
                 tab.discarded = true;
             }
         }
@@ -362,30 +302,6 @@ impl LucidApp {
         self.status = format!("New tab · {} workspace", self.active_workspace);
     }
 
-    #[cfg(target_os = "windows")]
-    fn sync_cef_views(&mut self, pixels_per_point: f32) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, ShowWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER,
-        };
-        let active_id = self.active().id;
-        for tab in &self.tabs {
-            let Some(child) = tab.cef_child_hwnd else { continue };
-            if tab.id == active_id && self.cef_view_rect.is_some() {
-                let rect = self.cef_view_rect.unwrap();
-                let x = (rect.min.x * pixels_per_point).round() as i32;
-                let y = (rect.min.y * pixels_per_point).round() as i32;
-                let width = (rect.width() * pixels_per_point).round().max(1.0) as i32;
-                let height = (rect.height() * pixels_per_point).round().max(1.0) as i32;
-                unsafe {
-                    SetWindowPos(child as _, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-                    ShowWindow(child as _, SW_SHOWNA);
-                }
-            } else {
-                unsafe { ShowWindow(child as _, SW_HIDE); }
-            }
-        }
-    }
-
     fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() { return; }
 
@@ -393,10 +309,6 @@ impl LucidApp {
         let closed_tab = self.tabs.remove(index);
         self.image_textures.retain(|(tab_id, _), _| *tab_id != closed_tab.id);
 
-        #[cfg(target_os = "windows")]
-        if let Some(browser) = closed_tab.cef_browser {
-            if let Some(host) = browser.host() { host.close_browser(0); }
-        }
 
         if previously_active_id != Some(closed_tab.id) {
             if let Some(active_index) = previously_active_id
@@ -463,67 +375,14 @@ impl LucidApp {
             return;
         }
 
-        if url != "lucid://demo" && is_web_url(&url) {
-            if self.profile.navigation_protection && protection::is_blocked_navigation(&url) {
-                let tab = self.active_mut();
-                tab.error = Some("Blocked by Lucid Protect: this address matches the built-in navigation blocklist.".into());
-                tab.loading = false;
-                self.status = "Navigation blocked".into();
-                return;
-            }
-            #[cfg(target_os = "windows")]
-            {
-                if self.active().cef_browser.is_some() {
-                    if let Some(frame) = self.active().cef_browser.as_ref().and_then(|browser| browser.main_frame()) {
-                        let cef_url = cef::CefString::from(url.as_str());
-                        frame.load_url(Some(&cef_url));
-                        self.status = format!("Loading {url} · Chromium");
-                    }
-                } else {
-                    let Some(parent_hwnd) = self.parent_hwnd else {
-                        self.active_mut().error = Some("Lucid could not obtain its native Windows host window.".into());
-                        self.active_mut().loading = false;
-                        return;
-                    };
-                    let callbacks = cef_host::CefCallbacks {
-                        tab_id,
-                        sender: self.tx.clone(),
-                        context: ctx.clone(),
-                        adblocker: self.adblocker.clone(),
-                    };
-                    match cef_host::create_browser(parent_hwnd, callbacks, &url) {
-                        Ok(hosted) => {
-                            let tab = self.active_mut();
-                            tab.cef_browser = Some(hosted.browser);
-                            tab.cef_client = Some(hosted.client);
-                            tab.cef_child_hwnd = Some(hosted.child_hwnd);
-                            self.status = format!("Loading {url} · Chromium");
-                        }
-                        Err(message) => {
-                            let tab = self.active_mut();
-                            tab.error = Some(message);
-                            tab.loading = false;
-                            self.status = "Chromium could not start this page".into();
-                        }
-                    }
-                }
-                ctx.request_repaint();
-                return;
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let tab = self.active_mut();
-                tab.error = Some("The Chromium renderer is currently packaged for Windows only.".into());
-                tab.loading = false;
-                return;
-            }
-        }
+        // All HTTP(S) pages use Lucid's own network, parser, style, layout and paint
+        // pipeline. No embedded browser engine is started for any destination.
 
         self.status = "Rendering Lucid Engine preview…".into();
         let sender = self.tx.clone();
         let repaint = ctx.clone();
-        let protection_enabled = false;
-        let network_limit = 0;
+        let protection_enabled = self.profile.navigation_protection;
+        let network_limit = self.profile.navigation_limit_kib;
         thread::spawn(move || {
             let event = match load_page(&url, protection_enabled, network_limit) {
                 Ok(page) => BrowserEvent::PageLoaded { tab_id, generation, page },
@@ -538,43 +397,6 @@ impl LucidApp {
     fn poll_loads(&mut self, ctx: egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                BrowserEvent::CefAddressChanged { tab_id, url } => {
-                    let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
-                    if !is_web_url(&url) { continue; }
-                    let changed = tab.url != url;
-                    tab.url = url.clone();
-                    tab.loading = false;
-                    if changed && tab.history.last() != Some(&url) {
-                        if tab.history_index + 1 < tab.history.len() { tab.history.truncate(tab.history_index + 1); }
-                        tab.history.push(url.clone());
-                        tab.history_index = tab.history.len().saturating_sub(1);
-                    }
-                    if self.tabs.get(self.active_tab).is_some_and(|active| active.id == tab_id) {
-                        self.address = url.clone();
-                    }
-                }
-                BrowserEvent::CefTitleChanged { tab_id, title } => {
-                    let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
-                    if !title.trim().is_empty() { tab.title = title.clone(); }
-                    tab.loading = false;
-                    self.profile.add_history(tab.title.clone(), tab.url.clone());
-                    if self.tabs.get(self.active_tab).is_some_and(|active| active.id == tab_id) {
-                        self.status = "Page ready · Chromium engine".into();
-                    }
-                }
-                BrowserEvent::FocusAddressBar => {
-                    self.address_focus_requested = true;
-                    #[cfg(target_os = "windows")]
-                    if let Some(parent_hwnd) = self.parent_hwnd {
-                        use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-                        use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
-                        unsafe {
-                            SetForegroundWindow(parent_hwnd as _);
-                            SetFocus(parent_hwnd as _);
-                        }
-                    }
-                    ctx.request_repaint();
-                }
                 BrowserEvent::PageLoaded { tab_id, generation, page } => {
                     let is_active_tab = self.tabs.get(self.active_tab).is_some_and(|tab| tab.id == tab_id);
                     let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
@@ -614,15 +436,6 @@ impl LucidApp {
     }
 
     fn find_in_page(&mut self) {
-        #[cfg(target_os = "windows")]
-        if let Some(browser) = self.active().cef_browser.as_ref() {
-            if let Some(frame) = browser.main_frame() {
-                let script = cef::CefString::from(format!("window.find({});", serde_json::to_string(&self.find_query).unwrap_or_else(|_| "\"\"".into())).as_str());
-                let source = cef::CefString::from("lucid://find");
-                frame.execute_java_script(Some(&script), Some(&source), 0);
-            }
-            return;
-        }
         let count = self.active().page.as_ref()
             .map(|page| count_text_matches(&page.document.children, &self.find_query))
             .unwrap_or(0);
@@ -1292,9 +1105,7 @@ impl LucidApp {
 
 impl eframe::App for LucidApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.cef_view_rect = None;
         #[cfg(target_os = "windows")]
-        cef::do_message_loop_work();
         self.poll_loads(ui.ctx().clone());
         self.poll_downloads();
         if !self.session_restore_started {
@@ -1361,12 +1172,7 @@ impl eframe::App for LucidApp {
             }
             let panels_open = self.show_settings || self.show_gx_control || self.show_history
                 || self.show_mods || self.show_corner || self.show_downloads || self.show_library;
-            if !panels_open && is_web_url(&self.active().url) {
-                let rect = ui.available_rect_before_wrap();
-                ui.allocate_rect(rect, Sense::hover());
-                self.cef_view_rect = Some(rect);
-            } else {
-                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if self.show_settings { self.draw_settings(ui, palette); }
                     else if self.show_gx_control { self.draw_control_center(ui, palette); }
                     else if self.show_history { self.draw_history(ui, palette, ctx.clone()); }
@@ -1401,12 +1207,6 @@ impl eframe::App for LucidApp {
                     if ui.button(command).clicked() { self.execute_command(command, ctx.clone()); }
                 }
             });
-        }
-        #[cfg(target_os = "windows")]
-        self.sync_cef_views(ctx.pixels_per_point());
-        #[cfg(target_os = "windows")]
-        if self.tabs.iter().any(|tab| tab.cef_browser.is_some()) {
-            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 }
@@ -1621,26 +1421,6 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
     Ok(body)
 }
 
-#[cfg(target_os = "windows")]
-pub fn run_lucid(instance: cef::sys::HINSTANCE, sandbox_info: *mut u8) -> eframe::Result {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Lucid Browser")
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([860.0, 620.0]),
-        ..Default::default()
-    };
-    let result = eframe::run_native("Lucid Browser", options, Box::new(move |cc| {
-        let main_args = cef::MainArgs { instance };
-        LucidApp::new(cc, &main_args, sandbox_info)
-            .map(|app| Box::new(app) as Box<dyn eframe::App>)
-            .map_err(|message| Box::new(std::io::Error::other(message)) as Box<dyn std::error::Error + Send + Sync>)
-    }));
-    cef::shutdown();
-    result
-}
-
-#[cfg(not(target_os = "windows"))]
 pub fn run_lucid() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -1649,7 +1429,11 @@ pub fn run_lucid() -> eframe::Result {
             .with_min_inner_size([860.0, 620.0]),
         ..Default::default()
     };
-    eframe::run_native("Lucid Browser", options, Box::new(|cc| Ok(Box::new(LucidApp::new(cc)))))
+    eframe::run_native(
+        "Lucid Browser",
+        options,
+        Box::new(|cc| Ok(Box::new(LucidApp::new(cc)))),
+    )
 }
 
 #[cfg(test)]
