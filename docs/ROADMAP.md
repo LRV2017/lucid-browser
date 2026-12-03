@@ -10,7 +10,7 @@ The dependency-ordered implementation plan and quality gates are maintained in [
 - [x] Lucid-owned HTTP(S) page loading, limited HTML parsing, CSS parsing, resource discovery, layout and native painting.
 - [x] Original bounded Lucid Script interpreter prototype for a small inline-script subset.
 - [x] Initial ad/tracker filtering for top-level documents and the subresources currently loaded by the prototype.
-- [x] Initial origin tuple model and a first mixed-content resource check.
+- [x] Initial origin tuple model, basic CORS response validation, mutable DOM primitives and event propagation foundations, plus a first mixed-content resource check.
 - [x] Local profile, history, bookmarks, downloads, themes and performance controls.
 
 ## Not yet a complete browser engine
