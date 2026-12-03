@@ -444,7 +444,9 @@ fn selector_matches(selector: &str, element: &Element) -> bool {
     let mut cursor = 0usize;
 
     // Optional type selector or universal selector.
-    if chars.first().is_some_and(|character| *character != '#' && *character != '.' && *character != '[') {
+    if chars.first() == Some(&'*') {
+        cursor += 1;
+    } else if chars.first().is_some_and(|character| *character != '#' && *character != '.' && *character != '[') {
         let start = cursor;
         while cursor < chars.len() && (chars[cursor].is_ascii_alphanumeric() || matches!(chars[cursor], '-' | '_')) {
             cursor += 1;
@@ -453,7 +455,7 @@ fn selector_matches(selector: &str, element: &Element) -> bool {
             return false;
         }
         let tag = chars[start..cursor].iter().collect::<String>();
-        if tag != "*" && !tag.eq_ignore_ascii_case(&element.tag) {
+        if !tag.eq_ignore_ascii_case(&element.tag) {
             return false;
         }
     }
@@ -783,6 +785,8 @@ mod tests {
         let Node::Element(element) = &document.children[0] else { panic!("expected article") };
         assert!(selector_matches(r#"article.card#hero[data-kind="story"]"#, element));
         assert!(selector_matches(".featured", element));
+        assert!(selector_matches("*", element));
+        assert!(selector_matches("*#hero", element));
         assert!(!selector_matches("article.card#other", element));
         assert!(!selector_matches(r#"article[data-kind="video"]"#, element));
         assert!(!selector_matches("article > .card", element));
