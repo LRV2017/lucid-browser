@@ -9,7 +9,7 @@ General-purpose libraries may provide low-level capabilities such as HTTP transp
 ## Current code boundaries
 
 - `apps/lucid-browser`: native eframe/egui application, tabs, workspaces, navigation UI, profile, bookmarks, history, downloads, appearance, settings and browser service coordination.
-- `crates/lucid-engine`: Lucid-owned HTML parser and document representation, CSS subset, resource discovery, layout primitives and paint operation generation. It also exposes early DOM/HTML/style/layout modules that are not yet standards-complete.
+- `crates/lucid-engine`: Lucid-owned HTML parser and document representation, CSS subset, resource discovery, layout primitives, paint operation generation, mutable DOM node/document primitives, event propagation and tuple-origin/CORS helpers. None of these modules is standards-complete.
 - `crates/lucid-script`: original bounded interpreter prototype. It has a small JavaScript-like syntax and deliberately limited host access. It is not a full ECMAScript engine.
 - `apps/lucid-browser/src/adblock.rs`: filter-list lifecycle and request matching.
 - `apps/lucid-browser/src/downloads.rs`: user-initiated bounded downloads.
@@ -55,7 +55,7 @@ This is a real independent rendering path, but it is still a prototype. External
 The intended production model separates privileged browser UI and profile services from site renderers, network services, GPU compositing and utility tasks:
 
 - **Browser process:** windows, tabs, browser chrome, user interaction, profiles and process lifecycle.
-- **Renderer process:** per-site HTML, DOM, CSS, script execution, layout and page painting.
+- **Renderer process:** per-site HTML, DOM, CSS, script execution, layout and page painting. DOM nodes should own event targets; the current prototype already links their event propagation parent chain, but does not expose event listeners to scripts.
 - **Network process:** socket access, TLS, HTTP cache, cookies, request filtering and proxy/DNS policy.
 - **GPU process:** compositing, rasterization, WebGL/WebGPU and hardware video decode.
 - **Utility processes:** audio, storage, extension execution, crash handling and other isolated work.
