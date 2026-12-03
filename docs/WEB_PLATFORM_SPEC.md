@@ -11,6 +11,7 @@
 - Prefer standards and upstream conformance suites over ad-hoc compatibility claims: WHATWG HTML, CSSWG specifications, Web IDL, ECMAScript, Web Platform Tests (WPT), Test262, WebGL conformance and relevant media tests.
 - Implement security boundaries before exposing powerful APIs. Permissions, origin isolation, sandboxing and safe defaults are architecture requirements, not optional polish.
 - Track each capability as **Not started**, **Prototype**, **In progress**, or **Verified**. “Verified” requires automated tests and documented platform coverage; a compiling build alone is not verification.
+- Current prototype additions include mutable DOM nodes, event-target propagation, tuple-origin/CORS helpers and an initial mixed-content check. These foundations are not standards-complete and are not yet fully wired into script-exposed Web APIs.
 - Build incrementally. The complete scope below is a multi-year browser-engine program, not one commit or a realistic single release.
 
 ## 1. HTML and DOM engine
