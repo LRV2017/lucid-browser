@@ -132,7 +132,8 @@ fn is_loopback_host(host: &str) -> bool {
         return true;
     }
 
-    if let Ok(address) = host.parse::<std::net::IpAddr>() {
+    let address_text = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(address) = address_text.parse::<std::net::IpAddr>() {
         return address.is_loopback();
     }
 
