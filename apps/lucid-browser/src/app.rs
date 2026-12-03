@@ -1107,13 +1107,26 @@ impl LucidApp {
         }
         ui.label(RichText::new(format!("{} network requests blocked this session", self.adblocker.blocked_count()))
             .size(11.0).color(palette.good));
-        ui.label(RichText::new("Uses EasyList, EasyPrivacy and uBlock-compatible network filters. Cosmetic hiding and scriptlet injection are not enabled yet.")
+        let filter_status = if !self.adblocker.filter_lists_ready() {
+            "Loading filter lists; built-in fallback rules remain active.".to_owned()
+        } else {
+            let count = self.adblocker.active_filter_list_count();
+            if count == 0 {
+                "Online filter lists unavailable; built-in fallback rules are active.".to_owned()
+            } else {
+                format!("{count} network filter lists active; refreshed at launch.")
+            }
+        };
+        ui.label(RichText::new(filter_status).size(11.0).color(palette.muted));
+        ui.label(RichText::new("Includes EasyList, EasyPrivacy and uBlock Origin network lists. Cosmetic hiding and scriptlet injection are not implemented yet.")
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
-        ui.label(RichText::new("Chromium Embedded Framework · Blink / V8").color(palette.text));
-        ui.label(RichText::new("Modern website rendering through CEF; Lucid retains its own browser chrome and tab system.").size(11.0).color(palette.muted));
-        ui.label(RichText::new("CEF supplies Chromium-class website rendering. It is not the WebView2 host API, and full Firefox add-on runtime support is not included.").size(11.0).color(palette.muted));
+        ui.label(RichText::new("Lucid Native Engine · HTML / CSS / Layout").color(palette.text));
+        ui.label(RichText::new("Independent HTTP(S), parsing, resource loading and native painting. No embedded browser engine.")
+            .size(11.0).color(palette.muted));
+        ui.label(RichText::new("Lucid Script is a limited interpreter prototype, not full ECMAScript. Modern websites may render incompletely.")
+            .size(11.0).color(palette.muted));
         ui.add_space(12.0);
         if ui.button("Save settings now").clicked() { self.persist_profile(); }
     }
