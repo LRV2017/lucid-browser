@@ -14,6 +14,69 @@ pub struct Origin {
     port: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialsMode {
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CorsError {
+    MissingAllowOrigin,
+    OriginMismatch,
+    WildcardWithCredentials,
+    CredentialsNotAllowed,
+}
+
+impl fmt::Display for CorsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingAllowOrigin => f.write_str("The response does not permit cross-origin access"),
+            Self::OriginMismatch => f.write_str("The response allow-origin value does not match the requesting origin"),
+            Self::WildcardWithCredentials => f.write_str("A wildcard allow-origin cannot be used with included credentials"),
+            Self::CredentialsNotAllowed => f.write_str("The response did not allow credentials for this origin"),
+        }
+    }
+}
+
+impl std::error::Error for CorsError {}
+
+/// Validate the two response headers needed for the basic CORS response check.
+/// This does not implement preflight, exposed headers, redirects, or the complete Fetch algorithm.
+pub fn check_cors_response(
+    source: &Origin,
+    destination: &Origin,
+    allow_origin: Option<&str>,
+    allow_credentials: Option<&str>,
+    credentials_mode: CredentialsMode,
+) -> Result<(), CorsError> {
+    if source.is_same_origin(destination) {
+        return Ok(());
+    }
+
+    let include_credentials = credentials_mode == CredentialsMode::Include;
+    let allowed_origin = allow_origin.ok_or(CorsError::MissingAllowOrigin)?;
+
+    if allowed_origin == "*" {
+        return if include_credentials {
+            Err(CorsError::WildcardWithCredentials)
+        } else {
+            Ok(())
+        };
+    }
+
+    if allowed_origin != source.serialize() {
+        return Err(CorsError::OriginMismatch);
+    }
+
+    if include_credentials && allow_credentials != Some("true") {
+        return Err(CorsError::CredentialsNotAllowed);
+    }
+
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OriginError {
     message: String,
@@ -165,6 +228,74 @@ mod tests {
         assert!(Origin::parse("file:///C:/secret.txt").is_err());
         assert!(Origin::parse("data:text/plain,hello").is_err());
         assert!(Origin::parse("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn cors_allows_matching_origin_and_non_credentialed_wildcard() {
+        let source = Origin::parse("https://app.example").unwrap();
+        let destination = Origin::parse("https://api.example").unwrap();
+        assert!(check_cors_response(
+            &source,
+            &destination,
+            Some("https://app.example"),
+            None,
+            CredentialsMode::Omit,
+        ).is_ok());
+        assert!(check_cors_response(
+            &source,
+            &destination,
+            Some("*"),
+            None,
+            CredentialsMode::SameOrigin,
+        ).is_ok());
+    }
+
+    #[test]
+    fn cors_rejects_mismatches_and_credentialed_wildcards() {
+        let source = Origin::parse("https://app.example").unwrap();
+        let destination = Origin::parse("https://api.example").unwrap();
+        assert_eq!(
+            check_cors_response(
+                &source,
+                &destination,
+                Some("https://other.example"),
+                None,
+                CredentialsMode::Omit,
+            ),
+            Err(CorsError::OriginMismatch),
+        );
+        assert_eq!(
+            check_cors_response(
+                &source,
+                &destination,
+                Some("*"),
+                Some("true"),
+                CredentialsMode::Include,
+            ),
+            Err(CorsError::WildcardWithCredentials),
+        );
+        assert_eq!(
+            check_cors_response(
+                &source,
+                &destination,
+                Some("https://app.example"),
+                None,
+                CredentialsMode::Include,
+            ),
+            Err(CorsError::CredentialsNotAllowed),
+        );
+    }
+
+    #[test]
+    fn cors_does_not_require_headers_for_same_origin_responses() {
+        let source = Origin::parse("https://app.example").unwrap();
+        assert!(check_cors_response(
+            &source,
+            &source,
+            None,
+            None,
+            CredentialsMode::Include,
+        ).is_ok());
     }
 
     #[test]
