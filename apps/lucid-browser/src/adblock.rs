@@ -1,7 +1,8 @@
-//! Built-in network ad and tracker filtering for Chromium requests.
+//! Network ad and tracker filtering for requests made by the independent Lucid browser.
 //!
-//! The filter engine uses the same adblock-rust library used by Brave. This module currently
-//! applies network filters; cosmetic filtering and scriptlet injection are separate work.
+//! The filter-list parser is the general-purpose adblock-rust library. Lucid owns request
+//! discovery, policy, interception and the integration with its own resource-loading path.
+//! Cosmetic filtering and scriptlet injection are separate, not-yet-implemented features.
 
 use adblock::{Engine, FilterSet, lists::ParseOptions, request::Request as AdBlockRequest};
 use std::{
