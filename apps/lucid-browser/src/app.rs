@@ -1458,6 +1458,26 @@ fn collect_inline_scripts(document: &Document) -> Vec<String> {
         for node in nodes {
             let Node::Element(element) = node else { continue };
             if element.tag == "script" && element.attr("src").is_none() {
+                let script_type = element
+                    .attr("type")
+                    .unwrap_or("")
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let is_supported_classic_script = script_type.is_empty()
+                    || matches!(
+                        script_type.as_str(),
+                        "text/javascript"
+                            | "application/javascript"
+                            | "text/ecmascript"
+                            | "application/ecmascript"
+                    );
+                if !is_supported_classic_script {
+                    continue;
+                }
+
                 let mut source = String::new();
                 for child in &element.children {
                     if let Node::Text(text) = child {
@@ -1566,6 +1586,20 @@ mod tests {
     fn navigation_protection_blocks_known_ad_hosts() {
         assert!(protection::is_blocked_navigation("https://doubleclick.net/ads"));
         assert!(!protection::is_blocked_navigation("https://example.com"));
+    }
+
+    #[test]
+    fn inline_script_collection_skips_json_and_module_script_blocks() {
+        let document = parse_html(
+            r#"<script>console.log('classic')</script>
+               <script type="application/json">{"key":"value"}</script>
+               <script type="module">console.log('module')</script>
+               <script type="text/javascript">console.log('typed classic')</script>"#,
+        );
+        let scripts = collect_inline_scripts(&document);
+        assert_eq!(scripts.len(), 2);
+        assert!(scripts[0].contains("classic"));
+        assert!(scripts[1].contains("typed classic"));
     }
 
     #[test]
