@@ -15,8 +15,8 @@ use performance::{PerformanceMonitor, format_bytes};
 use persistence::{BrowserProfile, SavedTab};
 use std::time::Instant;
 use std::collections::BTreeMap;
-use lucid_engine::{Document, Node, PaintOp, Stylesheet, collect_styles, document_title, layout_document, parse_html};
-use lucid_engine::resource::{ResourceKind, ResourceLoader, discover_document_resources, load_document_stylesheets};
+use lucid_engine::{Document, Node, PaintOp, Stylesheet, collect_styles, document_title, layout_document, parse_html, parse_stylesheet};
+use lucid_engine::resource::{ResourceKind, ResourceLoader, discover_document_resources};
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -78,6 +78,8 @@ struct LoadedPage {
     document: Document,
     stylesheet: Stylesheet,
     images: BTreeMap<String, EngineImage>,
+    script_logs: Vec<String>,
+    script_errors: Vec<String>,
 }
 
 struct Tab {
@@ -384,7 +386,8 @@ impl LucidApp {
         let protection_enabled = self.profile.navigation_protection;
         let network_limit = self.profile.navigation_limit_kib;
         thread::spawn(move || {
-            let event = match load_page(&url, protection_enabled, network_limit) {
+            let adblocker = self.adblocker.clone();
+            let event = match load_page(&url, protection_enabled, network_limit, adblocker) {
                 Ok(page) => BrowserEvent::PageLoaded { tab_id, generation, page },
                 Err(message) => BrowserEvent::NavigationFailed { tab_id, generation, message },
             };
@@ -1170,8 +1173,6 @@ impl eframe::App for LucidApp {
                 });
                 ui.add_space(6.0);
             }
-            let panels_open = self.show_settings || self.show_gx_control || self.show_history
-                || self.show_mods || self.show_corner || self.show_downloads || self.show_library;
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if self.show_settings { self.draw_settings(ui, palette); }
                     else if self.show_gx_control { self.draw_control_center(ui, palette); }
@@ -1314,9 +1315,17 @@ impl<R: Read> Read for RateLimitedReader<R> {
 const MAX_IMAGE_RESOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 16_000_000;
 
-/// Load a page through Lucid's own network, HTML, CSS, image and paint pipeline.
-/// Script elements remain inert until the JavaScript runtime is implemented.
-fn load_page(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Result<LoadedPage, String> {
+/// Load a page through Lucid's own network, HTML, CSS, script, image and paint pipeline.
+/// The script runtime is a bounded language subset; it is not a full ECMAScript engine.
+fn load_page(
+    url: &str,
+    protection_enabled: bool,
+    network_limit_kib: u32,
+    adblocker: adblock::AdBlockService,
+) -> Result<LoadedPage, String> {
+    if is_web_url(url) && adblocker.should_block(url, "", "main_frame", "GET") {
+        return Err("Blocked by Lucid's network filter rules.".into());
+    }
     let html = fetch_document(url, protection_enabled, network_limit_kib)?;
     let document = parse_html(&html);
     let inline_styles = collect_styles(&document);
@@ -1328,40 +1337,77 @@ fn load_page(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Res
         let loader = ResourceLoader::new(MAX_IMAGE_RESOURCE_BYTES)
             .map_err(|error| format!("Could not initialize Lucid's resource loader: {error}"))?;
 
-        // External sheets are loaded by Lucid and parsed by the native CSS pipeline.
-        if let Ok(external_styles) = load_document_stylesheets(&document, &base, &loader) {
-            stylesheet = external_styles;
-        }
-        // Inline author styles are appended after linked sheets in this first cascade pass.
-        stylesheet.rules.extend(inline_styles.rules);
-
-        // Decode HTML image resources and pass RGBA pixels to Lucid's native painter.
-        for reference in discover_document_resources(&document, &base)
-            .into_iter()
-            .filter(|resource| resource.kind == ResourceKind::Image)
-            .take(32)
-        {
-            let Ok(resource) = loader.fetch(&reference) else { continue };
-            let Ok(decoded) = image::load_from_memory(&resource.bytes) else { continue };
-            if u64::from(decoded.width()) * u64::from(decoded.height()) > MAX_IMAGE_PIXELS {
+        // Resource discovery and request classification are performed by Lucid.
+        // Every fetched stylesheet/image passes through Lucid's request filter first.
+        let references = discover_document_resources(&document, &base);
+        let mut image_count = 0usize;
+        for reference in references {
+            let request_type = match reference.kind {
+                ResourceKind::Stylesheet => "stylesheet",
+                ResourceKind::Script => "script",
+                ResourceKind::Image => "image",
+                ResourceKind::Font => "font",
+                ResourceKind::Video | ResourceKind::Audio | ResourceKind::Track => "media",
+                ResourceKind::Other => "other",
+            };
+            if adblocker.should_block(reference.url.as_str(), url, request_type, "GET") {
                 continue;
             }
-            let rgba = decoded.to_rgba8();
-            images.insert(reference.url.to_string(), EngineImage {
-                width: rgba.width() as usize,
-                height: rgba.height() as usize,
-                rgba: rgba.into_raw(),
-            });
+
+            match reference.kind {
+                ResourceKind::Stylesheet => {
+                    if let Ok(resource) = loader.fetch(&reference) {
+                        let css = String::from_utf8_lossy(&resource.bytes);
+                        stylesheet.rules.extend(parse_stylesheet(&css).rules);
+                    }
+                }
+                ResourceKind::Image if image_count < 32 => {
+                    let Ok(resource) = loader.fetch(&reference) else { continue };
+                    let Ok(decoded) = image::load_from_memory(&resource.bytes) else { continue };
+                    if u64::from(decoded.width()) * u64::from(decoded.height()) > MAX_IMAGE_PIXELS {
+                        continue;
+                    }
+                    let rgba = decoded.to_rgba8();
+                    images.insert(reference.url.to_string(), EngineImage {
+                        width: rgba.width() as usize,
+                        height: rgba.height() as usize,
+                        rgba: rgba.into_raw(),
+                    });
+                    image_count += 1;
+                }
+                // Scripts are handled by the isolated Lucid Script subset below. External
+                // script downloading is deliberately disabled until module loading and CORS
+                // semantics exist.
+                _ => {}
+            }
         }
+        // Inline author styles follow linked stylesheets in this initial cascade pass.
+        stylesheet.rules.extend(inline_styles.rules);
     } else {
         stylesheet = inline_styles;
     }
 
-    let title = document_title(&document).unwrap_or_else(|| {
+    let mut title = document_title(&document).unwrap_or_else(|| {
         reqwest::Url::parse(url).ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
             .unwrap_or_else(|| "Lucid page".into())
     });
+
+    let mut script_runtime = lucid_script::ScriptRuntime::new();
+    script_runtime.set_document_title(title.clone());
+    let mut script_logs = Vec::new();
+    let mut script_errors = Vec::new();
+    for source in collect_inline_scripts(&document) {
+        match script_runtime.execute(&source) {
+            Ok(report) => {
+                script_logs.extend(report.logs);
+                if let Some(updated_title) = report.document_title {
+                    title = updated_title;
+                }
+            }
+            Err(error) => script_errors.push(error.to_string()),
+        }
+    }
 
     Ok(LoadedPage {
         url: url.to_owned(),
@@ -1369,7 +1415,34 @@ fn load_page(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Res
         document,
         stylesheet,
         images,
+        script_logs,
+        script_errors,
     })
+}
+
+fn collect_inline_scripts(document: &Document) -> Vec<String> {
+    fn visit(nodes: &[Node], scripts: &mut Vec<String>) {
+        for node in nodes {
+            let Node::Element(element) = node else { continue };
+            if element.tag == "script" && element.attr("src").is_none() {
+                let mut source = String::new();
+                for child in &element.children {
+                    if let Node::Text(text) = child {
+                        source.push_str(text);
+                    }
+                }
+                if !source.trim().is_empty() {
+                    scripts.push(source);
+                }
+            } else {
+                visit(&element.children, scripts);
+            }
+        }
+    }
+
+    let mut scripts = Vec::new();
+    visit(&document.children, &mut scripts);
+    scripts
 }
 
 fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Result<String, String> {
