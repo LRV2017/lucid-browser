@@ -6,22 +6,22 @@ Lucid parses and paints untrusted network content directly. Security is a founda
 
 - Strict URL parsing, scheme allow-listing and safe redirect handling.
 - TLS certificate verification and safe certificate-error behavior.
-- Same-origin policy and origin-keyed cookies/storage.
-- Sandboxed renderer with least privilege and process separation.
+- Same-Origin Policy, CORS, CSP, CORP/COOP/COEP, mixed-content and secure-context enforcement.
+- Origin-keyed and partitioned cookies/storage with quota enforcement.
+- Sandboxed renderer with least privilege, site isolation and process separation.
 - Authenticated, validated IPC messages between browser and renderer.
-- Per-site permission prompts for camera, microphone, location, notifications and clipboard.
+- Per-origin permission prompts and revocation for camera, microphone, location, notifications, clipboard and device APIs.
 - Safe download handling, file-type inspection and executable warnings.
-- Content Security Policy, CORS, mixed-content and secure-context enforcement.
-- Memory-safe parsers and bounded resource consumption.
-- Fuzzing, dependency auditing, crash handling and a security response process.
+- Memory-safe parsers, bounded script execution and bounded resource consumption.
+- Fuzzing, dependency auditing, crash containment and a security response process.
 
 ## Current prototype limitations
 
-Lucid no longer delegates page rendering to WebView2. Its own renderer currently fetches HTTP/HTTPS documents and selected resources, parses a limited HTML subset, applies a small CSS subset, decodes supported raster images and paints native egui operations.
+Lucid does not embed Chromium, CEF, WebView2 or another browser engine. It uses its own early HTML/CSS/resource/layout/paint code and a separate limited Lucid Script interpreter. The native browser shell currently fetches HTTP(S) documents and selected resources through Rust networking/TLS libraries.
 
-The renderer currently runs in the browser application process. It has no production-grade renderer sandbox, site isolation, full origin policy, cookie/storage security model, JavaScript execution security model, mature permission manager or independent security audit. The bounded resource loader is not a substitute for complete hostile-input protections.
+The page renderer and restricted script interpreter currently run in the browser application process. The interpreter has execution limits and no filesystem, process or network host APIs, but this is not a renderer sandbox. Lucid does not yet have production-grade site isolation, a complete origin model, cookies/storage security model, a complete DOM event model, mature permission manager or independent security audit.
 
-Do not use experimental Lucid builds for sensitive browsing, payments or security-critical accounts.
+Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing.
 
 ## Security reporting
 
