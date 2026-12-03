@@ -71,7 +71,7 @@ impl Node {
             return Ok(());
         }
 
-        let index = if let Some(reference) = reference {
+        let mut index = if let Some(reference) = reference {
             parent
                 .borrow()
                 .children
@@ -81,6 +81,17 @@ impl Node {
         } else {
             parent.borrow().children.len()
         };
+
+        if Self::parent(&child).is_some_and(|old_parent| Rc::ptr_eq(&old_parent, parent)) {
+            let old_index = parent
+                .borrow()
+                .children
+                .iter()
+                .position(|candidate| Rc::ptr_eq(candidate, &child));
+            if old_index.is_some_and(|old_index| old_index < index) {
+                index = index.saturating_sub(1);
+            }
+        }
 
         Self::detach(&child);
         let adjusted_index = index.min(parent.borrow().children.len());
@@ -296,6 +307,23 @@ mod tests {
         let children = parent.borrow().children.clone();
         assert!(Rc::ptr_eq(&children[0], &first));
         assert!(Rc::ptr_eq(&children[1], &second));
+        assert!(Rc::ptr_eq(&children[2], &third));
+    }
+
+    #[test]
+    fn insert_before_reorders_existing_siblings_correctly() {
+        let parent = element("div");
+        let first = element("a");
+        let second = element("b");
+        let third = element("c");
+        Node::append(&parent, first.clone());
+        Node::append(&parent, second.clone());
+        Node::append(&parent, third.clone());
+        Node::insert_before(&parent, first.clone(), Some(&third)).unwrap();
+
+        let children = parent.borrow().children.clone();
+        assert!(Rc::ptr_eq(&children[0], &second));
+        assert!(Rc::ptr_eq(&children[1], &first));
         assert!(Rc::ptr_eq(&children[2], &third));
     }
 
