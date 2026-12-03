@@ -19,6 +19,8 @@ Lucid parses and paints untrusted network content directly. Security is a founda
 
 Lucid does not embed Chromium, CEF, WebView2 or another browser engine. It uses its own early HTML/CSS/resource/layout/paint code and a separate limited Lucid Script interpreter. The native browser shell currently fetches HTTP(S) documents and selected resources through Rust networking/TLS libraries.
 
+Lucid has early tuple-origin, CORS response-header and mixed-content helper primitives, but they are not yet a complete or universally enforced origin security model. DOM event targets are linked to the mutable DOM tree, but script-controlled handlers are not exposed.
+
 The page renderer and restricted script interpreter currently run in the browser application process. The interpreter has execution limits and no filesystem, process or network host APIs, but this is not a renderer sandbox. Lucid does not yet have production-grade site isolation, a complete origin model, cookies/storage security model, a complete DOM event model, mature permission manager or independent security audit.
 
 Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing.
