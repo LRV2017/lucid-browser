@@ -1,81 +1,107 @@
 # Lucid Browser Engineering Roadmap
 
-This is the dependency-ordered implementation plan for Lucid's long-term browser-engine and desktop-product goals. It is a multi-year program, not a delivery-date promise. The detailed feature-level acceptance backlog is in [Web Platform and Browser Engine Specification](WEB_PLATFORM_SPEC.md).
+This is the dependency-ordered plan for an independent browser platform. Lucid must own its page engine and browser services; Chromium, CEF, WebView2, Blink, WebKit and Gecko are not allowed as embedded rendering/runtime dependencies.
 
-## Current architecture and honest status
+## Current implementation status
 
-- [x] Native Windows browser shell with tabs, workspaces, address/search navigation and Lucid visual themes.
-- [x] CEF/Chromium compatibility path integrated for ordinary modern websites in the Windows build.
-- [x] Initial CEF request interception and filter-list-based network ad blocking.
-- [x] Early Lucid-owned HTML/CSS/layout/paint prototype in `crates/lucid-engine`, used for engine experimentation and the local demo path.
-- [ ] Standards-complete independent HTML/CSS/DOM/JavaScript engine.
-- [ ] Production-grade sandbox, site isolation and browser security model.
-- [ ] Broad WPT/Test262 conformance and independent security review.
+- [x] Native eframe/egui desktop shell with tabs, workspaces, address/search navigation and Lucid themes.
+- [x] HTTP(S) document loading through Lucid's own Rust networking/resource path.
+- [x] Limited Lucid-owned HTML parser and page document representation.
+- [x] Basic CSS subset, vertical layout and native paint operations.
+- [x] Bounded raster image loading and linked stylesheet parsing.
+- [x] Initial ad/tracker request filtering for requests currently fetched by the prototype.
+- [x] Original bounded Lucid Script interpreter prototype with inline execution limits, variables, expressions, conditionals, loops, console logging and document title access.
+- [x] Local profile, history, bookmarks, session persistence, downloads and theme modes.
+- [ ] Standards-complete HTML/DOM/CSS/ECMAScript engine.
+- [ ] Complete browser networking, cookies and origin-scoped storage.
+- [ ] Media, GPU compositing and modern graphics APIs.
+- [ ] Production-grade sandbox, process isolation and site isolation.
+- [ ] Extensions, DevTools, PDF/printing, accessibility and full browser platform APIs.
 
-CEF supplies Chromium web-platform behavior today; it is not the same thing as implementing those standards inside `lucid-engine`. The independent renderer remains experimental. Keep that distinction visible in product copy, settings and release notes.
+The checkboxes above describe implemented foundations only. The current renderer is not equivalent to a modern browser and is expected to fail on complex script-heavy sites.
 
-## Phase 1 — Foundation and architecture
-- [ ] Make subsystem ownership and CEF-to-Lucid migration boundaries explicit.
-- [ ] Establish feature-status tracking, WPT/Test262 harnesses and reproducible CI reports.
-- [ ] Add parser/layout fuzzing, resource limits, memory budgets and a threat model.
-- [ ] Define origin, browsing-context, process, IPC and permission abstractions before API expansion.
+## Phase 1 — Independent runtime and build foundation
 
-## Phase 2 — HTML and DOM
-- [ ] WHATWG tokenizer/tree builder, insertion modes, adoption agency, foster parenting and malformed HTML recovery.
-- [ ] SVG/MathML namespaces, templates, parser lifecycle and streaming.
-- [ ] Core DOM/Web IDL, mutation, traversal, events, observers and serialization.
-- [ ] Forms, validation, submission encoding, dialogs, iframes, postMessage and Shadow DOM.
-- [ ] Continuous HTML/DOM WPT coverage.
+- [x] Remove CEF/Chromium browser runtime dependencies and native bootstrap.
+- [x] Make the Windows app start the native Lucid executable directly.
+- [x] Route all HTTP(S) navigation into the Lucid-owned fetch/parse/layout/paint path.
+- [ ] Keep CI free of browser-engine downloads and publish a small standalone artifact.
+- [ ] Add dependency inventory, fuzzing harnesses, reproducible engine tests and subsystem-level feature status.
 
-## Phase 3 — CSS, fonts and layout
-- [ ] CSS Syntax parser, selectors, cascade, layers, custom properties and computed values.
-- [ ] Media/supports/container rules, modern units/colors, animations and font-face.
-- [ ] Font fallback, HarfBuzz shaping, Unicode line breaking and bidirectional text.
-- [ ] Block/inline, flexbox, grid, tables, floats, columns, positioning, stacking and scrolling.
-- [ ] Visual reftests and differential rendering.
+## Phase 2 — HTML, DOM and events
 
-## Phase 4 — JavaScript and core Web APIs
-- [ ] Select and integrate a maintained JS VM with a documented update/security plan.
-- [ ] Realms, event loop, tasks, microtasks, promises, timers and animation callbacks.
-- [ ] DOM/Web IDL host bindings and core APIs: URL, fetch, XHR, streams and structured clone.
-- [ ] Workers, WebAssembly and cross-origin-isolated SharedArrayBuffer/Atomics.
-- [ ] Test262 and JavaScript/Web API WPT coverage.
+- [ ] WHATWG HTML tokenizer and tree builder, including implied end tags, foster parenting, adoption agency, templates and foreign content.
+- [ ] Live DOM nodes, collections, attributes, text mutation and document lifecycle.
+- [ ] Web IDL bindings, EventTarget, capturing/bubbling, focus, input, keyboard and pointer event dispatch.
+- [ ] Shadow DOM, custom elements, MutationObserver, ResizeObserver and IntersectionObserver.
+- [ ] Forms, validation, selection, iframe/browsing-context isolation and structured clone.
+- [ ] Continuously run relevant HTML/DOM Web Platform Tests and report failures.
+
+## Phase 3 — CSS, text and layout
+
+- [ ] CSS Syntax tokenizer/parser, CSSOM, selectors, specificity, cascade layers and computed values.
+- [ ] Inheritance, custom properties, media queries, container queries and responsive values.
+- [ ] Block/inline formatting, line boxes, bidi, Unicode line breaking, font fallback and HarfBuzz shaping.
+- [ ] Flexbox, Grid, tables, floats, positioning, transforms, overflow, stacking and fragmentation.
+- [ ] SVG styling, pseudo-elements, transitions, animations and visual effects.
+- [ ] Reftests and screenshot comparisons across viewport sizes, fonts, scale factors and color schemes.
+
+## Phase 4 — Lucid Script / ECMAScript runtime
+
+- [x] Create the isolated lucid-script crate with explicit source/token/step/depth limits and no filesystem/network/process host access.
+- [x] Implement prototype variables, literals, arithmetic, comparisons, boolean operations, if/else, while, console logging and document title.
+- [ ] Complete ECMAScript parsing, AST/bytecode, lexical environments, functions, closures, prototypes, classes, exceptions and modules.
+- [ ] Implement a garbage-collected heap and deterministic execution/memory limits.
+- [ ] Implement the HTML event loop, tasks, microtasks, Promises, timers and requestAnimationFrame.
+- [ ] Implement DOM bindings, script loading/execution order, modules, import maps and CSP enforcement.
+- [ ] Build workers, WebAssembly, SharedArrayBuffer and Atomics behind secure cross-origin isolation.
+- [ ] Track ECMAScript compliance with Test262; the current interpreter must never be labeled full JavaScript.
 
 ## Phase 5 — Networking and storage
-- [ ] HTTP/1.1, HTTP/2, HTTP/3, TLS, DNS-over-HTTPS, proxies and content decoding.
-- [ ] HTTP cache, ETag/Cache-Control revalidation, HSTS and Alt-Svc.
-- [ ] Cookie jar, SameSite/Partitioned cookies, origin storage and quota model.
-- [ ] IndexedDB, Cache API, OPFS and service-worker lifecycle.
-- [ ] SOP, CORS, CSP, COOP/COEP/CORP, Permissions-Policy and mixed-content enforcement.
+
+- [ ] Centralize all fetches through the Lucid network service and one origin-aware request policy.
+- [ ] HTTP/1.1 pooling, HTTP/2, HTTP/3/QUIC, Brotli/Zstandard, cache directives, ETag revalidation and cache eviction.
+- [ ] TLS verification, HSTS, certificate UX, system/PAC/SOCKS proxies and DoH policy.
+- [ ] RFC-compatible cookies, SameSite, Secure, HttpOnly and partitioned cookies.
+- [ ] localStorage, sessionStorage, IndexedDB, Cache API, Origin Private File System and quota/eviction policy.
+- [ ] CORS, CSP, CORP, COOP, COEP, referrer policy and mixed-content enforcement.
 
 ## Phase 6 — Graphics and media
-- [ ] Retained display lists, invalidation, tiled rasterization and GPU compositing.
-- [ ] SVG, Canvas 2D, CSS effects, WebGL and WebGPU.
-- [ ] AVIF/JPEG XL and animated image support; responsive images and font formats.
-- [ ] Audio/video decode, WebAudio, WebCodecs, MSE and PiP.
-- [ ] EME/Widevine only if licensed and supported; no assumption of DRM availability.
 
-## Phase 7 — Security and process isolation
-- [ ] Browser, renderer, network, GPU and utility process boundaries.
-- [ ] Typed IPC, shared-memory frame transport and crash containment.
-- [ ] Windows AppContainer/restricted-token/Job Object and applicable mitigation policies.
-- [ ] Site isolation, permission controls, safe downloads and phishing/malware protection.
-- [ ] Fuzzing, dependency review and independent security assessment.
+- [ ] Retained display list, paint invalidation, layer tree, tiled rasterization and compositor thread.
+- [ ] Choose and validate a native GPU backend with device-loss recovery and software fallback.
+- [ ] SVG, Canvas 2D, WebGL and WebGPU with security/conformance tests.
+- [ ] AVIF/JPEG XL/SVG and responsive image selection, with bounded decoding.
+- [ ] Audio/video decode and playback, captions, WebAudio, MSE, WebCodecs and Picture-in-Picture.
+- [ ] DRM only if appropriate licensing and platform agreements are secured; do not assume it exists.
 
-## Phase 8 — DevTools and ecosystem
-- [ ] Elements, console, source debugger, network, performance, memory and storage tools.
-- [ ] WebExtensions/Manifest V3 runtime and package/permission management.
-- [ ] DPAPI/Credential Manager password storage, autofill and WebAuthn/passkeys.
-- [ ] UI Automation accessibility, screen-reader support, IME/TSF, spellcheck and find markers.
-- [ ] PDFium, printing, Save as PDF, crash restore, private profiles and background updates.
+## Phase 7 — Browser security and process model
+
+- [ ] Separate browser, renderer, network, GPU and utility processes.
+- [ ] Typed/versioned IPC, validation, shared-memory ownership and crash containment.
+- [ ] Windows AppContainer/restricted-token sandbox, Job Objects and mitigations, verified in automated tests.
+- [ ] Site isolation and origin/process assignment policy.
+- [ ] Per-origin permissions, secure downloads, phishing/malware protections and private-profile erasure.
+- [ ] Fuzz HTML/CSS/URL/image/script/media/IPC boundaries and complete an independent security review before sensitive use.
+
+## Phase 8 — Browser ecosystem
+
+- [ ] DevTools Elements, Console, Sources, Network, Performance, Memory and Application panels.
+- [ ] Documented Lucid extension API, isolated execution, permission model and signed package updates.
+- [ ] Chrome/Firefox WebExtensions API compatibility only after real API and extension test suites pass.
+- [ ] PDF viewer, print/Save as PDF, accessibility tree, UI Automation and screen-reader support.
+- [ ] Password manager, autofill, WebAuthn/passkeys and secure profile handling.
+- [ ] Translation, reader mode, screenshot/capture tools and media session controls.
 
 ## Phase 9 — Compatibility and release
-- [ ] Broad WPT, Test262, WebGL/WebGPU and media conformance results.
-- [ ] Differential visual tests and representative top-site compatibility matrix.
-- [ ] Performance budgets for startup, navigation, script, layout, paint, memory and scrolling.
-- [ ] Security audit, signed update infrastructure, crash recovery and vulnerability response.
-- [ ] Only then evaluate retiring CEF for general browsing in favor of the Lucid-owned engine.
 
-## Release rule
+- [ ] Web Platform Tests coverage and published pass/fail matrix.
+- [ ] Test262, WebGL/WebGPU and media conformance results.
+- [ ] Compatibility tests for representative real sites and workflows.
+- [ ] Benchmarks for startup, navigation, parse, script, layout, paint, memory, CPU/GPU and power.
+- [ ] Crash recovery, long-running reliability, accessibility review and signed update/rollback.
+- [ ] Release only after security gates, platform compatibility and independent review are complete.
 
-No capability is marked complete until implementation, tests, security behavior and platform coverage are documented. A successful compile or a working demo page is not evidence of standards compliance or browser parity.
+## Quality policy
+
+A user-interface control is not proof that a browser capability exists. Every advertised feature needs implementation, edge-case tests, security review and documented platform coverage. A successful compile is necessary but not sufficient. Lucid's independence is a hard architecture constraint; low-level libraries are acceptable, but embedded browser engines are not.
