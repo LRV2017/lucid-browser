@@ -1214,7 +1214,6 @@ impl eframe::App for LucidApp {
                         self.draw_home(ui, palette, ctx.clone());
                     }
                 });
-            }
         });
         if ctx.input(|i| i.key_pressed(egui::Key::L) && i.modifiers.ctrl) { self.address_focus_requested = true; }
         if ctx.input(|i| i.key_pressed(egui::Key::K) && i.modifiers.ctrl) { self.show_command_palette = true; }
