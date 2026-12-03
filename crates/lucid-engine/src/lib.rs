@@ -6,6 +6,10 @@
 //! It is not HTML5/CSS conformance complete and does not execute JavaScript.
 
 pub mod resource;
+pub mod dom;
+pub mod html;
+pub mod layout;
+pub mod style;
 
 use std::collections::BTreeMap;
 
