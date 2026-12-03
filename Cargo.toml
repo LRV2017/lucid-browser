@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lucid-engine", "apps/lucid-browser"]
+members = ["crates/lucid-engine", "crates/lucid-script", "apps/lucid-browser"]
 resolver = "3"
 
 [workspace.package]

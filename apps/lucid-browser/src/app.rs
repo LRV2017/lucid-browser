@@ -2,9 +2,6 @@
 mod adblock;
 #[path = "downloads.rs"]
 mod downloads;
-#[cfg(target_os = "windows")]
-#[path = "cef_host.rs"]
-pub(crate) mod cef_host;
 #[path = "performance.rs"]
 mod performance;
 #[path = "persistence.rs"]
@@ -12,17 +9,14 @@ mod persistence;
 #[path = "protection.rs"]
 mod protection;
 
-#[cfg(target_os = "windows")]
-use cef::{ImplBrowser, ImplBrowserHost, ImplFrame};
-
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2};
 use downloads::{DownloadUpdate, run_download};
 use performance::{PerformanceMonitor, format_bytes};
 use persistence::{BrowserProfile, SavedTab};
 use std::time::Instant;
 use std::collections::BTreeMap;
-use lucid_engine::{Document, Node, PaintOp, Stylesheet, collect_styles, document_title, layout_document, parse_html};
-use lucid_engine::resource::{ResourceKind, ResourceLoader, discover_document_resources, load_document_stylesheets};
+use lucid_engine::{Document, Node, PaintOp, Stylesheet, collect_styles, document_title, layout_document, parse_html, parse_stylesheet};
+use lucid_engine::resource::{ResourceKind, ResourceLoader, discover_document_resources};
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -84,6 +78,8 @@ struct LoadedPage {
     document: Document,
     stylesheet: Stylesheet,
     images: BTreeMap<String, EngineImage>,
+    script_logs: Vec<String>,
+    script_errors: Vec<String>,
 }
 
 struct Tab {
@@ -99,23 +95,11 @@ struct Tab {
     loading: bool,
     pinned: bool,
     discarded: bool,
-    #[cfg(target_os = "windows")]
-    cef_browser: Option<cef::Browser>,
-    #[cfg(target_os = "windows")]
-    cef_client: Option<cef::Client>,
-    #[cfg(target_os = "windows")]
-    cef_child_hwnd: Option<isize>,
 }
 
 impl Tab {
     fn new(id: u64, workspace: String) -> Self {
         Self { id, workspace, title: "New tab".into(), url: "lucid://home".into(), page: None, error: None, history: vec!["lucid://home".into()], history_index: 0, request_generation: 0, loading: false, pinned: false, discarded: false,
-            #[cfg(target_os = "windows")]
-            cef_browser: None,
-            #[cfg(target_os = "windows")]
-            cef_client: None,
-            #[cfg(target_os = "windows")]
-            cef_child_hwnd: None,
         }
     }
 }
@@ -123,9 +107,6 @@ impl Tab {
 enum BrowserEvent {
     PageLoaded { tab_id: u64, generation: u64, page: LoadedPage },
     NavigationFailed { tab_id: u64, generation: u64, message: String },
-    CefAddressChanged { tab_id: u64, url: String },
-    CefTitleChanged { tab_id: u64, title: String },
-    FocusAddressBar,
 }
 
 struct DownloadItem {
@@ -148,11 +129,6 @@ struct LucidApp {
     tx: Sender<BrowserEvent>,
     rx: Receiver<BrowserEvent>,
     image_textures: BTreeMap<(u64, String), egui::TextureHandle>,
-    cef_view_rect: Option<egui::Rect>,
-    #[cfg(target_os = "windows")]
-    parent_hwnd: Option<isize>,
-    #[cfg(target_os = "windows")]
-    cef_app: Option<cef::App>,
     status: String,
     show_library: bool,
     show_settings: bool,
@@ -205,11 +181,6 @@ impl Default for LucidApp {
             theme, tabs, active_tab: 0, next_tab_id: 100, next_request_generation: 1,
             address, address_focus_requested: false, tx, rx,
             image_textures: BTreeMap::new(),
-            cef_view_rect: None,
-            #[cfg(target_os = "windows")]
-            parent_hwnd: None,
-            #[cfg(target_os = "windows")]
-            cef_app: None,
             status: "Your browser, in its natural state.".into(),
             show_library: false, show_settings: false, show_history: false,
             show_gx_control: false, show_mods: false, show_corner: false, show_downloads: false,
@@ -226,28 +197,6 @@ impl Default for LucidApp {
 }
 
 impl LucidApp {
-    #[cfg(target_os = "windows")]
-    fn new(
-        cc: &eframe::CreationContext<'_>,
-        main_args: &cef::MainArgs,
-        sandbox_info: *mut u8,
-    ) -> Result<Self, String> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        let handle = cc.window_handle().map_err(|error| format!("Could not access Lucid's native window: {error}"))?;
-        let parent_hwnd = match handle.as_raw() {
-            RawWindowHandle::Win32(handle) => handle.hwnd.get(),
-            _ => return Err("Lucid's Chromium host currently requires a Win32 window handle.".into()),
-        };
-
-        let cef_app = cef_host::initialize(cc.egui_ctx.clone(), main_args, sandbox_info)?;
-        let mut app = Self::default();
-        app.parent_hwnd = Some(parent_hwnd);
-        app.cef_app = Some(cef_app);
-        Ok(app)
-    }
-
-    #[cfg(not(target_os = "windows"))]
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self::default()
     }
@@ -316,13 +265,6 @@ impl LucidApp {
         for tab in self.tabs.iter_mut() {
             if tab.id != active_id && !tab.pinned {
                 if tab.page.take().is_some() { slept += 1; }
-                #[cfg(target_os = "windows")]
-                if let Some(browser) = tab.cef_browser.take() {
-                    if let Some(host) = browser.host() { host.close_browser(1); }
-                    tab.cef_client = None;
-                    tab.cef_child_hwnd = None;
-                    slept += 1;
-                }
                 tab.discarded = true;
             }
         }
@@ -362,30 +304,6 @@ impl LucidApp {
         self.status = format!("New tab · {} workspace", self.active_workspace);
     }
 
-    #[cfg(target_os = "windows")]
-    fn sync_cef_views(&mut self, pixels_per_point: f32) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, ShowWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER,
-        };
-        let active_id = self.active().id;
-        for tab in &self.tabs {
-            let Some(child) = tab.cef_child_hwnd else { continue };
-            if tab.id == active_id && self.cef_view_rect.is_some() {
-                let rect = self.cef_view_rect.unwrap();
-                let x = (rect.min.x * pixels_per_point).round() as i32;
-                let y = (rect.min.y * pixels_per_point).round() as i32;
-                let width = (rect.width() * pixels_per_point).round().max(1.0) as i32;
-                let height = (rect.height() * pixels_per_point).round().max(1.0) as i32;
-                unsafe {
-                    SetWindowPos(child as _, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-                    ShowWindow(child as _, SW_SHOWNA);
-                }
-            } else {
-                unsafe { ShowWindow(child as _, SW_HIDE); }
-            }
-        }
-    }
-
     fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() { return; }
 
@@ -393,10 +311,6 @@ impl LucidApp {
         let closed_tab = self.tabs.remove(index);
         self.image_textures.retain(|(tab_id, _), _| *tab_id != closed_tab.id);
 
-        #[cfg(target_os = "windows")]
-        if let Some(browser) = closed_tab.cef_browser {
-            if let Some(host) = browser.host() { host.close_browser(0); }
-        }
 
         if previously_active_id != Some(closed_tab.id) {
             if let Some(active_index) = previously_active_id
@@ -463,69 +377,17 @@ impl LucidApp {
             return;
         }
 
-        if url != "lucid://demo" && is_web_url(&url) {
-            if self.profile.navigation_protection && protection::is_blocked_navigation(&url) {
-                let tab = self.active_mut();
-                tab.error = Some("Blocked by Lucid Protect: this address matches the built-in navigation blocklist.".into());
-                tab.loading = false;
-                self.status = "Navigation blocked".into();
-                return;
-            }
-            #[cfg(target_os = "windows")]
-            {
-                if self.active().cef_browser.is_some() {
-                    if let Some(frame) = self.active().cef_browser.as_ref().and_then(|browser| browser.main_frame()) {
-                        let cef_url = cef::CefString::from(url.as_str());
-                        frame.load_url(Some(&cef_url));
-                        self.status = format!("Loading {url} · Chromium");
-                    }
-                } else {
-                    let Some(parent_hwnd) = self.parent_hwnd else {
-                        self.active_mut().error = Some("Lucid could not obtain its native Windows host window.".into());
-                        self.active_mut().loading = false;
-                        return;
-                    };
-                    let callbacks = cef_host::CefCallbacks {
-                        tab_id,
-                        sender: self.tx.clone(),
-                        context: ctx.clone(),
-                        adblocker: self.adblocker.clone(),
-                    };
-                    match cef_host::create_browser(parent_hwnd, callbacks, &url) {
-                        Ok(hosted) => {
-                            let tab = self.active_mut();
-                            tab.cef_browser = Some(hosted.browser);
-                            tab.cef_client = Some(hosted.client);
-                            tab.cef_child_hwnd = Some(hosted.child_hwnd);
-                            self.status = format!("Loading {url} · Chromium");
-                        }
-                        Err(message) => {
-                            let tab = self.active_mut();
-                            tab.error = Some(message);
-                            tab.loading = false;
-                            self.status = "Chromium could not start this page".into();
-                        }
-                    }
-                }
-                ctx.request_repaint();
-                return;
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let tab = self.active_mut();
-                tab.error = Some("The Chromium renderer is currently packaged for Windows only.".into());
-                tab.loading = false;
-                return;
-            }
-        }
+        // All HTTP(S) pages use Lucid's own network, parser, style, layout and paint
+        // pipeline. No embedded browser engine is started for any destination.
 
-        self.status = "Rendering Lucid Engine preview…".into();
+        self.status = "Loading through Lucid Engine…".into();
         let sender = self.tx.clone();
         let repaint = ctx.clone();
-        let protection_enabled = false;
-        let network_limit = 0;
+        let protection_enabled = self.profile.navigation_protection;
+        let network_limit = self.profile.navigation_limit_kib;
+        let adblocker = self.adblocker.clone();
         thread::spawn(move || {
-            let event = match load_page(&url, protection_enabled, network_limit) {
+            let event = match load_page(&url, protection_enabled, network_limit, adblocker) {
                 Ok(page) => BrowserEvent::PageLoaded { tab_id, generation, page },
                 Err(message) => BrowserEvent::NavigationFailed { tab_id, generation, message },
             };
@@ -538,43 +400,6 @@ impl LucidApp {
     fn poll_loads(&mut self, ctx: egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                BrowserEvent::CefAddressChanged { tab_id, url } => {
-                    let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
-                    if !is_web_url(&url) { continue; }
-                    let changed = tab.url != url;
-                    tab.url = url.clone();
-                    tab.loading = false;
-                    if changed && tab.history.last() != Some(&url) {
-                        if tab.history_index + 1 < tab.history.len() { tab.history.truncate(tab.history_index + 1); }
-                        tab.history.push(url.clone());
-                        tab.history_index = tab.history.len().saturating_sub(1);
-                    }
-                    if self.tabs.get(self.active_tab).is_some_and(|active| active.id == tab_id) {
-                        self.address = url.clone();
-                    }
-                }
-                BrowserEvent::CefTitleChanged { tab_id, title } => {
-                    let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
-                    if !title.trim().is_empty() { tab.title = title.clone(); }
-                    tab.loading = false;
-                    self.profile.add_history(tab.title.clone(), tab.url.clone());
-                    if self.tabs.get(self.active_tab).is_some_and(|active| active.id == tab_id) {
-                        self.status = "Page ready · Chromium engine".into();
-                    }
-                }
-                BrowserEvent::FocusAddressBar => {
-                    self.address_focus_requested = true;
-                    #[cfg(target_os = "windows")]
-                    if let Some(parent_hwnd) = self.parent_hwnd {
-                        use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-                        use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
-                        unsafe {
-                            SetForegroundWindow(parent_hwnd as _);
-                            SetFocus(parent_hwnd as _);
-                        }
-                    }
-                    ctx.request_repaint();
-                }
                 BrowserEvent::PageLoaded { tab_id, generation, page } => {
                     let is_active_tab = self.tabs.get(self.active_tab).is_some_and(|tab| tab.id == tab_id);
                     let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
@@ -614,15 +439,6 @@ impl LucidApp {
     }
 
     fn find_in_page(&mut self) {
-        #[cfg(target_os = "windows")]
-        if let Some(browser) = self.active().cef_browser.as_ref() {
-            if let Some(frame) = browser.main_frame() {
-                let script = cef::CefString::from(format!("window.find({});", serde_json::to_string(&self.find_query).unwrap_or_else(|_| "\"\"".into())).as_str());
-                let source = cef::CefString::from("lucid://find");
-                frame.execute_java_script(Some(&script), Some(&source), 0);
-            }
-            return;
-        }
         let count = self.active().page.as_ref()
             .map(|page| count_text_matches(&page.document.children, &self.find_query))
             .unwrap_or(0);
@@ -921,7 +737,7 @@ impl LucidApp {
                 }
             });
             ui.add_space(24.0);
-            ui.label(RichText::new("Try the engine preview:  lucid://demo").size(11.0).color(palette.muted));
+            ui.label(RichText::new("Try Lucid's native engine:  lucid://demo").size(11.0).color(palette.muted));
 
         });
     }
@@ -971,7 +787,7 @@ impl LucidApp {
             Frame::new().fill(palette.surface).stroke(Stroke::new(1.0, palette.border)).corner_radius(3).inner_margin(Margin::same(13)).show(&mut columns[1], |ui| {
                 ui.label(RichText::new("04  //  ENGINE STATUS").size(9.0).monospace().color(palette.accent_alt));
                 ui.label(RichText::new("LUCID ENGINE 0.0.1").size(18.0).strong().color(palette.text));
-                ui.label(RichText::new("HTML/CSS EXPERIMENTAL RENDERER").size(10.0).monospace().color(palette.muted));
+                ui.label(RichText::new("INDEPENDENT HTML/CSS PROTOTYPE").size(10.0).monospace().color(palette.muted));
             });
         });
         ui.add_space(15.0);
@@ -1025,6 +841,19 @@ impl LucidApp {
             });
         });
         ui.separator();
+        if !page.script_logs.is_empty() || !page.script_errors.is_empty() {
+            ui.collapsing(
+                format!("Lucid Script · {} log(s), {} error(s)", page.script_logs.len(), page.script_errors.len()),
+                |ui| {
+                    for line in &page.script_logs {
+                        ui.label(RichText::new(line).monospace().size(11.0).color(Color32::from_rgb(50, 130, 90)));
+                    }
+                    for error in &page.script_errors {
+                        ui.label(RichText::new(error).monospace().size(11.0).color(Color32::from_rgb(190, 80, 80)));
+                    }
+                },
+            );
+        }
         let width = ui.available_width().max(320.0);
         let layout = layout_document(&page.document, &page.stylesheet, width);
         let mut followed_link: Option<String> = None;
@@ -1278,13 +1107,26 @@ impl LucidApp {
         }
         ui.label(RichText::new(format!("{} network requests blocked this session", self.adblocker.blocked_count()))
             .size(11.0).color(palette.good));
-        ui.label(RichText::new("Uses EasyList, EasyPrivacy and uBlock-compatible network filters. Cosmetic hiding and scriptlet injection are not enabled yet.")
+        let filter_status = if !self.adblocker.filter_lists_ready() {
+            "Loading filter lists; built-in fallback rules remain active.".to_owned()
+        } else {
+            let count = self.adblocker.active_filter_list_count();
+            if count == 0 {
+                "Online filter lists unavailable; built-in fallback rules are active.".to_owned()
+            } else {
+                format!("{count} network filter lists active; refreshed at launch.")
+            }
+        };
+        ui.label(RichText::new(filter_status).size(11.0).color(palette.muted));
+        ui.label(RichText::new("Includes EasyList, EasyPrivacy and uBlock Origin network lists. Cosmetic hiding and scriptlet injection are not implemented yet.")
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
-        ui.label(RichText::new("Chromium Embedded Framework · Blink / V8").color(palette.text));
-        ui.label(RichText::new("Modern website rendering through CEF; Lucid retains its own browser chrome and tab system.").size(11.0).color(palette.muted));
-        ui.label(RichText::new("CEF supplies Chromium-class website rendering. It is not the WebView2 host API, and full Firefox add-on runtime support is not included.").size(11.0).color(palette.muted));
+        ui.label(RichText::new("Lucid Native Engine · HTML / CSS / Layout").color(palette.text));
+        ui.label(RichText::new("Independent HTTP(S), parsing, resource loading and native painting. No embedded browser engine.")
+            .size(11.0).color(palette.muted));
+        ui.label(RichText::new("Lucid Script is a limited interpreter prototype, not full ECMAScript. Modern websites may render incompletely.")
+            .size(11.0).color(palette.muted));
         ui.add_space(12.0);
         if ui.button("Save settings now").clicked() { self.persist_profile(); }
     }
@@ -1292,9 +1134,7 @@ impl LucidApp {
 
 impl eframe::App for LucidApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.cef_view_rect = None;
         #[cfg(target_os = "windows")]
-        cef::do_message_loop_work();
         self.poll_loads(ui.ctx().clone());
         self.poll_downloads();
         if !self.session_restore_started {
@@ -1359,14 +1199,7 @@ impl eframe::App for LucidApp {
                 });
                 ui.add_space(6.0);
             }
-            let panels_open = self.show_settings || self.show_gx_control || self.show_history
-                || self.show_mods || self.show_corner || self.show_downloads || self.show_library;
-            if !panels_open && is_web_url(&self.active().url) {
-                let rect = ui.available_rect_before_wrap();
-                ui.allocate_rect(rect, Sense::hover());
-                self.cef_view_rect = Some(rect);
-            } else {
-                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if self.show_settings { self.draw_settings(ui, palette); }
                     else if self.show_gx_control { self.draw_control_center(ui, palette); }
                     else if self.show_history { self.draw_history(ui, palette, ctx.clone()); }
@@ -1381,7 +1214,6 @@ impl eframe::App for LucidApp {
                         self.draw_home(ui, palette, ctx.clone());
                     }
                 });
-            }
         });
         if ctx.input(|i| i.key_pressed(egui::Key::L) && i.modifiers.ctrl) { self.address_focus_requested = true; }
         if ctx.input(|i| i.key_pressed(egui::Key::K) && i.modifiers.ctrl) { self.show_command_palette = true; }
@@ -1402,17 +1234,12 @@ impl eframe::App for LucidApp {
                 }
             });
         }
-        #[cfg(target_os = "windows")]
-        self.sync_cef_views(ctx.pixels_per_point());
-        #[cfg(target_os = "windows")]
-        if self.tabs.iter().any(|tab| tab.cef_browser.is_some()) {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
     }
 }
 
 fn is_web_url(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
+    url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        || url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
 }
 
 fn count_text_matches(nodes: &[Node], query: &str) -> usize {
@@ -1449,7 +1276,11 @@ fn normalize_address(input: &str) -> String {
     if value.is_empty() || value == "lucid://home" { return "lucid://home".into(); }
     if value == "lucid://demo" { return value.into(); }
     let lower = value.to_ascii_lowercase();
-    if lower.starts_with("https://") || lower.starts_with("http://") { return value.to_owned(); }
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return reqwest::Url::parse(value)
+            .map(|url| url.to_string())
+            .unwrap_or_else(|_| value.to_owned());
+    }
     if value.split_once(':').is_some_and(|(scheme, _)| {
         !scheme.is_empty() && scheme.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
     }) && !value.chars().any(char::is_whitespace) {
@@ -1514,9 +1345,17 @@ impl<R: Read> Read for RateLimitedReader<R> {
 const MAX_IMAGE_RESOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 16_000_000;
 
-/// Load a page through Lucid's own network, HTML, CSS, image and paint pipeline.
-/// Script elements remain inert until the JavaScript runtime is implemented.
-fn load_page(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Result<LoadedPage, String> {
+/// Load a page through Lucid's own network, HTML, CSS, script, image and paint pipeline.
+/// The script runtime is a bounded language subset; it is not a full ECMAScript engine.
+fn load_page(
+    url: &str,
+    protection_enabled: bool,
+    network_limit_kib: u32,
+    adblocker: adblock::AdBlockService,
+) -> Result<LoadedPage, String> {
+    if is_web_url(url) && adblocker.should_block(url, "", "main_frame", "GET") {
+        return Err("Blocked by Lucid's network filter rules.".into());
+    }
     let html = fetch_document(url, protection_enabled, network_limit_kib)?;
     let document = parse_html(&html);
     let inline_styles = collect_styles(&document);
@@ -1525,43 +1364,87 @@ fn load_page(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Res
 
     if is_web_url(url) {
         let base = reqwest::Url::parse(url).map_err(|error| format!("Invalid page URL: {error}"))?;
+        let source_origin = lucid_engine::origin::Origin::from_url(&base).ok();
         let loader = ResourceLoader::new(MAX_IMAGE_RESOURCE_BYTES)
             .map_err(|error| format!("Could not initialize Lucid's resource loader: {error}"))?;
 
-        // External sheets are loaded by Lucid and parsed by the native CSS pipeline.
-        if let Ok(external_styles) = load_document_stylesheets(&document, &base, &loader) {
-            stylesheet = external_styles;
-        }
-        // Inline author styles are appended after linked sheets in this first cascade pass.
-        stylesheet.rules.extend(inline_styles.rules);
-
-        // Decode HTML image resources and pass RGBA pixels to Lucid's native painter.
-        for reference in discover_document_resources(&document, &base)
-            .into_iter()
-            .filter(|resource| resource.kind == ResourceKind::Image)
-            .take(32)
-        {
-            let Ok(resource) = loader.fetch(&reference) else { continue };
-            let Ok(decoded) = image::load_from_memory(&resource.bytes) else { continue };
-            if u64::from(decoded.width()) * u64::from(decoded.height()) > MAX_IMAGE_PIXELS {
+        // Resource discovery and request classification are performed by Lucid.
+        // HTTPS documents must not fetch active HTTP subresources.
+        let references = discover_document_resources(&document, &base);
+        let mut image_count = 0usize;
+        for reference in references {
+            let request_type = match reference.kind {
+                ResourceKind::Stylesheet => "stylesheet",
+                ResourceKind::Script => "script",
+                ResourceKind::Image => "image",
+                ResourceKind::Font => "font",
+                ResourceKind::Video | ResourceKind::Audio | ResourceKind::Track => "media",
+                ResourceKind::Other => "other",
+            };
+            if source_origin
+                .as_ref()
+                .is_some_and(|origin| origin.is_mixed_content_destination(&reference.url))
+            {
                 continue;
             }
-            let rgba = decoded.to_rgba8();
-            images.insert(reference.url.to_string(), EngineImage {
-                width: rgba.width() as usize,
-                height: rgba.height() as usize,
-                rgba: rgba.into_raw(),
-            });
+            if adblocker.should_block(reference.url.as_str(), url, request_type, "GET") {
+                continue;
+            }
+
+            match reference.kind {
+                ResourceKind::Stylesheet => {
+                    if let Ok(resource) = loader.fetch(&reference) {
+                        let css = String::from_utf8_lossy(&resource.bytes);
+                        stylesheet.rules.extend(parse_stylesheet(&css).rules);
+                    }
+                }
+                ResourceKind::Image if image_count < 32 => {
+                    let Ok(resource) = loader.fetch(&reference) else { continue };
+                    let Ok(decoded) = image::load_from_memory(&resource.bytes) else { continue };
+                    if u64::from(decoded.width()) * u64::from(decoded.height()) > MAX_IMAGE_PIXELS {
+                        continue;
+                    }
+                    let rgba = decoded.to_rgba8();
+                    images.insert(reference.url.to_string(), EngineImage {
+                        width: rgba.width() as usize,
+                        height: rgba.height() as usize,
+                        rgba: rgba.into_raw(),
+                    });
+                    image_count += 1;
+                }
+                // Scripts are handled by the isolated Lucid Script subset below. External
+                // script downloading is deliberately disabled until module loading and CORS
+                // semantics exist.
+                _ => {}
+            }
         }
+        // Inline author styles follow linked stylesheets in this initial cascade pass.
+        stylesheet.rules.extend(inline_styles.rules);
     } else {
         stylesheet = inline_styles;
     }
 
-    let title = document_title(&document).unwrap_or_else(|| {
+    let mut title = document_title(&document).unwrap_or_else(|| {
         reqwest::Url::parse(url).ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
             .unwrap_or_else(|| "Lucid page".into())
     });
+
+    let mut script_runtime = lucid_script::ScriptRuntime::new();
+    script_runtime.set_document_title(title.clone());
+    let mut script_logs = Vec::new();
+    let mut script_errors = Vec::new();
+    for source in collect_inline_scripts(&document) {
+        match script_runtime.execute(&source) {
+            Ok(report) => {
+                script_logs.extend(report.logs);
+                if let Some(updated_title) = report.document_title {
+                    title = updated_title;
+                }
+            }
+            Err(error) => script_errors.push(error.to_string()),
+        }
+    }
 
     Ok(LoadedPage {
         url: url.to_owned(),
@@ -1569,7 +1452,54 @@ fn load_page(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Res
         document,
         stylesheet,
         images,
+        script_logs,
+        script_errors,
     })
+}
+
+fn collect_inline_scripts(document: &Document) -> Vec<String> {
+    fn visit(nodes: &[Node], scripts: &mut Vec<String>) {
+        for node in nodes {
+            let Node::Element(element) = node else { continue };
+            if element.tag == "script" && element.attr("src").is_none() {
+                let script_type = element
+                    .attr("type")
+                    .unwrap_or("")
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let is_supported_classic_script = script_type.is_empty()
+                    || matches!(
+                        script_type.as_str(),
+                        "text/javascript"
+                            | "application/javascript"
+                            | "text/ecmascript"
+                            | "application/ecmascript"
+                    );
+                if !is_supported_classic_script {
+                    continue;
+                }
+
+                let mut source = String::new();
+                for child in &element.children {
+                    if let Node::Text(text) = child {
+                        source.push_str(text);
+                    }
+                }
+                if !source.trim().is_empty() {
+                    scripts.push(source);
+                }
+            } else {
+                visit(&element.children, scripts);
+            }
+        }
+    }
+
+    let mut scripts = Vec::new();
+    visit(&document.children, &mut scripts);
+    scripts
 }
 
 fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -> Result<String, String> {
@@ -1592,11 +1522,11 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
         </body></html>"##;
         return Ok(html.into());
     }
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !is_web_url(url) {
         return Err("Lucid currently supports HTTP and HTTPS web addresses only. Local-file access is not enabled in this prototype.".into());
     }
     let client = reqwest::blocking::Client::builder()
-        .user_agent("LucidBrowser/0.0.2 (experimental independent engine)")
+        .user_agent("LucidBrowser/0.0.3 (independent experimental engine)")
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::limited(8))
         .build()
@@ -1605,7 +1535,8 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
     if !response.status().is_success() { return Err(format!("Server returned {}", response.status())); }
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !content_type.contains("text/html") && !content_type.contains("application/xhtml+xml") {
+    let content_type_lower = content_type.to_ascii_lowercase();
+    if !content_type_lower.contains("text/html") && !content_type_lower.contains("application/xhtml+xml") {
         return Err(format!("This prototype currently displays HTML documents only (received {content_type})."));
     }
     if response.content_length().is_some_and(|length| length > MAX_HTML_DOCUMENT_BYTES) {
@@ -1621,26 +1552,6 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
     Ok(body)
 }
 
-#[cfg(target_os = "windows")]
-pub fn run_lucid(instance: cef::sys::HINSTANCE, sandbox_info: *mut u8) -> eframe::Result {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Lucid Browser")
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([860.0, 620.0]),
-        ..Default::default()
-    };
-    let result = eframe::run_native("Lucid Browser", options, Box::new(move |cc| {
-        let main_args = cef::MainArgs { instance };
-        LucidApp::new(cc, &main_args, sandbox_info)
-            .map(|app| Box::new(app) as Box<dyn eframe::App>)
-            .map_err(|message| Box::new(std::io::Error::other(message)) as Box<dyn std::error::Error + Send + Sync>)
-    }));
-    cef::shutdown();
-    result
-}
-
-#[cfg(not(target_os = "windows"))]
 pub fn run_lucid() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -1649,12 +1560,24 @@ pub fn run_lucid() -> eframe::Result {
             .with_min_inner_size([860.0, 620.0]),
         ..Default::default()
     };
-    eframe::run_native("Lucid Browser", options, Box::new(|cc| Ok(Box::new(LucidApp::new(cc)))))
+    eframe::run_native(
+        "Lucid Browser",
+        options,
+        Box::new(|cc| Ok(Box::new(LucidApp::new(cc)))),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_normalization_accepts_case_insensitive_http_schemes() {
+        assert_eq!(normalize_address("HTTPS://EXAMPLE.COM/path"), "https://example.com/path");
+        assert_eq!(normalize_address("HTTP://Example.com"), "http://example.com/");
+        assert!(is_web_url("HTTPS://example.com"));
+        assert!(is_web_url("HTTP://example.com"));
+    }
 
     #[test]
     fn address_normalization_handles_sites_and_searches() {
@@ -1676,6 +1599,20 @@ mod tests {
     fn navigation_protection_blocks_known_ad_hosts() {
         assert!(protection::is_blocked_navigation("https://doubleclick.net/ads"));
         assert!(!protection::is_blocked_navigation("https://example.com"));
+    }
+
+    #[test]
+    fn inline_script_collection_skips_json_and_module_script_blocks() {
+        let document = parse_html(
+            r#"<script>console.log('classic')</script>
+               <script type="application/json">{"key":"value"}</script>
+               <script type="module">console.log('module')</script>
+               <script type="text/javascript">console.log('typed classic')</script>"#,
+        );
+        let scripts = collect_inline_scripts(&document);
+        assert_eq!(scripts.len(), 2);
+        assert!(scripts[0].contains("classic"));
+        assert!(scripts[1].contains("typed classic"));
     }
 
     #[test]

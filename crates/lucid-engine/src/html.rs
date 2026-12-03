@@ -6,7 +6,7 @@ use crate::dom::{Document, Node, NodeKind};
 /// It is NOT the HTML Living Standard tree-construction algorithm yet. Malformed-markup
 /// recovery, entities, raw-text states, templates, namespaces and scripting are pending.
 pub fn parse_document(input: &str) -> Document {
-    let mut document = Document::default();
+    let document = Document::default();
     let mut stack = vec![document.root.clone()];
     let mut i = 0;
     let bytes = input.as_bytes();

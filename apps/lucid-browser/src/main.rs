@@ -1,3 +1,6 @@
 fn main() {
-    eprintln!("Launch lucid_browser.exe from the packaged Lucid distribution. The executable must run through the bundled Chromium sandbox bootstrap.");
+    if let Err(error) = lucid_browser::app::run_lucid() {
+        eprintln!("Lucid exited with an error: {error}");
+        std::process::exit(1);
+    }
 }
