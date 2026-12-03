@@ -62,10 +62,10 @@ The following list is the complete product scope. Status must be kept honest in 
 
 ### Privacy and security
 - [x] First-party top-level navigation protection list (prototype only).
-- [ ] Standards-compatible filter-list parser and resource-level ad/tracker blocking.
+- [ ] Full-browser-request filter-list enforcement, cosmetic filtering, scriptlet injection, comprehensive exceptions and per-site controls. Current network filtering covers only the prototype's fetched resources.
 - [ ] Per-site permissions, camera/microphone/location controls and permission history.
 - [ ] Secure DNS / DoH, certificate handling, mixed-content rules and clear security UI.
-- [ ] Cookie partitioning, tracking protection, storage controls and private browsing.
+- [ ] Cookie partitioning, full origin-enforced tracking protection, storage controls and private browsing.
 - [ ] Safe downloads, phishing/malware reputation, sandboxing and exploit mitigations.
 - [ ] VPN is not represented as a simple toggle: any VPN feature requires a real audited provider, routing implementation, privacy policy and leak testing.
 - [ ] Public vulnerability reporting, security response process, fuzzing and external security reviews.
@@ -115,8 +115,8 @@ Lucid Engine remains an original implementation. UI libraries and general-purpos
 The initial GX-style foundations include persistent local preferences/session metadata, bookmarks/history, workspace-aware quick links, pinned tabs, manual tab sleeping, a live process/system metrics panel, a per-navigation HTML transfer governor, top-level navigation protection and direct-file downloads into the user's Downloads/Lucid directory.
 
 Important current limitations:
-- The renderer is still a small HTML/CSS subset and has no JavaScript.
-- The navigation blocker only checks the top-level URL; it does not block page subresources.
+- The renderer is still a small HTML/CSS subset. A separate Lucid Script interpreter executes a restricted inline-script subset but is not full ECMAScript and has no DOM bindings.
+- The prototype applies filter-list checks to top-level navigation and to stylesheet/image subresources it currently loads. It does not yet intercept every browser request or apply cosmetic filters/scriptlets. HTTPS pages also block the currently discovered active HTTP subresources.
 - The network governor limits each top-level HTML transfer independently; it is not a global bandwidth scheduler.
 - Memory Saver drops a tab's in-memory parsed document; there are no renderer processes to suspend.
 - CPU and memory numbers currently describe the Lucid process, not isolated per-tab renderer processes.
