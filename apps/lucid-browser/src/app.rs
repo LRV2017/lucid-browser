@@ -380,7 +380,7 @@ impl LucidApp {
         // All HTTP(S) pages use Lucid's own network, parser, style, layout and paint
         // pipeline. No embedded browser engine is started for any destination.
 
-        self.status = "Rendering Lucid Engine preview…".into();
+        self.status = "Loading through Lucid Engine…".into();
         let sender = self.tx.clone();
         let repaint = ctx.clone();
         let protection_enabled = self.profile.navigation_protection;
@@ -737,7 +737,7 @@ impl LucidApp {
                 }
             });
             ui.add_space(24.0);
-            ui.label(RichText::new("Try the engine preview:  lucid://demo").size(11.0).color(palette.muted));
+            ui.label(RichText::new("Try Lucid's native engine:  lucid://demo").size(11.0).color(palette.muted));
 
         });
     }
@@ -787,7 +787,7 @@ impl LucidApp {
             Frame::new().fill(palette.surface).stroke(Stroke::new(1.0, palette.border)).corner_radius(3).inner_margin(Margin::same(13)).show(&mut columns[1], |ui| {
                 ui.label(RichText::new("04  //  ENGINE STATUS").size(9.0).monospace().color(palette.accent_alt));
                 ui.label(RichText::new("LUCID ENGINE 0.0.1").size(18.0).strong().color(palette.text));
-                ui.label(RichText::new("HTML/CSS EXPERIMENTAL RENDERER").size(10.0).monospace().color(palette.muted));
+                ui.label(RichText::new("INDEPENDENT HTML/CSS PROTOTYPE").size(10.0).monospace().color(palette.muted));
             });
         });
         ui.add_space(15.0);
