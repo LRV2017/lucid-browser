@@ -9,7 +9,11 @@ use cef::{*, ImplBrowser, ImplRequest};
 use super::adblock::AdBlockService;
 use super::BrowserEvent;
 
-fn cef_string_to_utf8(value: &CefString) -> String {
+fn cef_string_to_utf8(value: &CefStringUtf16) -> String {
+    CefStringUtf8::from(value).to_string()
+}
+
+fn cef_userfree_string_to_utf8(value: &CefStringUserfreeUtf16) -> String {
     let utf16 = CefStringUtf16::from(value);
     CefStringUtf8::from(&utf16).to_string()
 }
@@ -150,7 +154,7 @@ wrap_request_handler! {
                 frame
                     .map(|frame| {
                         let frame_url = frame.url();
-                        cef_string_to_utf8(&frame_url)
+                        cef_userfree_string_to_utf8(&frame_url)
                     })
                     .filter(|url| is_http_url(url))
                     .unwrap_or_default()
@@ -183,10 +187,10 @@ wrap_resource_request_handler! {
             };
 
             let cef_url = request.url();
-            let url = cef_string_to_utf8(&cef_url);
+            let url = cef_userfree_string_to_utf8(&cef_url);
 
             let cef_method = request.method();
-            let method = cef_string_to_utf8(&cef_method);
+            let method = cef_userfree_string_to_utf8(&cef_method);
             let cef_type = format!("{:?}", request.resource_type());
             let request_type = match cef_type.as_str() {
                 "RT_MAIN_FRAME" | "RT_NAVIGATION_PRELOAD_MAIN_FRAME" => "main_frame",
