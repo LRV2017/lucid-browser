@@ -6,7 +6,7 @@
 
 - Native eframe/egui desktop shell with tabs, workspaces, address/search navigation and Lucid Calm / Lucid Cyberpunk themes.
 - HTTP(S) main-document fetching through Lucid's own page-loading path.
-- Lucid-owned limited HTML tokenizer/tree builder used by the current page painter.
+- Lucid-owned limited HTML tokenizer/tree builder used by the current page painter, with common optional-end-tag recovery and common/numeric character references.
 - Basic CSS parsing, small selector set, style defaults and vertical block layout.
 - Resource discovery and bounded loading for linked stylesheets and raster images.
 - Native egui paint operations for text, rectangles and images.
@@ -24,7 +24,7 @@
 - Networking is currently a bounded HTTP(S) fetch path. It is not yet a complete browser network stack or full HTTP caching, proxy, DoH, HTTP/2 or HTTP/3 implementation.
 - Images are limited to selected raster formats and size caps. SVG, canvas, full image selection and modern graphics APIs are not implemented.
 - Ad/tracker protection is initial network filtering, not a complete uBlock Origin replacement. Cosmetic filtering, scriptlet injection, robust per-site exceptions and full resource interception are still incomplete.
-- Cookies, local/session storage, IndexedDB, Cache API and service workers are not implemented.
+- The origin and CORS primitives are not yet wired to script fetches, storage or the resource API. Cookies, local/session storage, IndexedDB, Cache API and service workers are not implemented.
 - Audio/video playback, MSE/EME, WebAudio, WebRTC, WebGL/WebGPU and GPU-process compositing are not implemented.
 - Extensions, Chrome/Firefox extension compatibility, DevTools, PDF viewer, printing, password manager, autofill, passkeys and full accessibility support are not implemented.
 - There is no production-grade renderer process isolation, site isolation or Windows sandbox yet.
