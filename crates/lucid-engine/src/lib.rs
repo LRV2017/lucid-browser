@@ -415,12 +415,15 @@ fn parse_px(value: &str) -> Option<f32> {
 fn selector_specificity(selector: &str) -> u16 {
     let ids = selector.matches('#').count() as u16;
     let classes = (selector.matches('.').count() + selector.matches('[').count()) as u16;
-    let tags = u16::from(
-        selector
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_alphabetic()),
-    );
+    let tags = if selector
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_alphabetic())
+    {
+        1u16
+    } else {
+        0u16
+    };
     ids.saturating_mul(100)
         .saturating_add(classes.saturating_mul(10))
         .saturating_add(tags)
@@ -432,7 +435,7 @@ fn selector_matches(selector: &str, element: &Element) -> bool {
     let selector = selector.trim();
     if selector.is_empty()
         || selector.chars().any(char::is_whitespace)
-        || selector.contains(['>', '+', '~', ':', ','])
+        || selector.chars().any(|character| matches!(character, '>' | '+' | '~' | ':' | ','))
     {
         return false;
     }
@@ -473,7 +476,7 @@ fn selector_matches(selector: &str, element: &Element) -> bool {
                         return false;
                     }
                 } else if !element.attr("class")
-                    .is_some_and(|classes| classes.split_whitespace().any(|class| class == token))
+                    .is_some_and(|classes| classes.split_whitespace().any(|class| class == token.as_str()))
                 {
                     return false;
                 }
