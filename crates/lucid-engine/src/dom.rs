@@ -151,29 +151,36 @@ impl Node {
 
     pub fn set_text_content(node: &NodeRef, value: impl Into<String>) -> Result<(), DomError> {
         let value = value.into();
-        let mut borrowed = node.borrow_mut();
-        match &mut borrowed.kind {
-            NodeKind::Text(text) => {
-                *text = value;
-                Ok(())
-            }
-            NodeKind::Comment(comment) => {
-                *comment = value;
-                Ok(())
-            }
-            NodeKind::Document | NodeKind::Element { .. } => {
-                for child in &borrowed.children {
-                    child.borrow_mut().parent = None;
+        let old_children = {
+            let mut borrowed = node.borrow_mut();
+            match &mut borrowed.kind {
+                NodeKind::Text(text) => {
+                    *text = value;
+                    return Ok(());
                 }
-                borrowed.children.clear();
-                if !value.is_empty() {
-                    let child = Self::new(NodeKind::Text(value));
-                    child.borrow_mut().parent = Some(Rc::downgrade(node));
-                    borrowed.children.push(child);
+                NodeKind::Comment(comment) => {
+                    *comment = value;
+                    return Ok(());
                 }
-                Ok(())
+                NodeKind::Document | NodeKind::Element { .. } => {
+                    std::mem::take(&mut borrowed.children)
+                }
             }
+        };
+
+        for child in old_children {
+            child.borrow_mut().parent = None;
+            let event_target = child.borrow().event_target.clone();
+            event_target.set_parent(None).map_err(|_| DomError::HierarchyRequest)?;
         }
+
+        if !value.is_empty() {
+            let child = Self::new(NodeKind::Text(value));
+            child.borrow_mut().parent = Some(Rc::downgrade(node));
+            Self::link_event_parent(node, &child)?;
+            node.borrow_mut().children.push(child);
+        }
+        Ok(())
     }
 
     pub fn attribute(node: &NodeRef, name: &str) -> Option<String> {
@@ -390,6 +397,27 @@ mod tests {
         let mut event = crate::events::Event::new("click", true, true);
         Node::event_target(&button).dispatch_event(&mut event).unwrap();
         assert_eq!(*calls.borrow(), 1);
+    }
+
+    #[test]
+    fn replacing_text_content_detaches_old_event_targets_from_the_parent() {
+        let root = element("div");
+        let child = element("span");
+        let grandchild = element("b");
+        Node::append(&root, child.clone());
+        Node::append(&child, grandchild.clone());
+
+        let calls = Rc::new(RefCell::new(0));
+        let observed = calls.clone();
+        Node::event_target(&root).add_event_listener("click", false, false, move |_| {
+            *observed.borrow_mut() += 1;
+        });
+
+        Node::set_text_content(&root, "replacement").unwrap();
+        let mut event = crate::events::Event::new("click", true, false);
+        Node::event_target(&grandchild).dispatch_event(&mut event).unwrap();
+        assert_eq!(*calls.borrow(), 0);
+        assert!(Node::parent(&child).is_none());
     }
 
     #[test]
