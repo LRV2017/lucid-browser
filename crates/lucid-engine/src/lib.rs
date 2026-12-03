@@ -412,19 +412,104 @@ fn parse_px(value: &str) -> Option<f32> {
     value.trim_end_matches("px").trim().parse::<f32>().ok()
 }
 
-fn selector_specificity(selector: &str) -> u8 {
-    if selector.starts_with('#') { 3 } else if selector.starts_with('.') { 2 } else { 1 }
+fn selector_specificity(selector: &str) -> u16 {
+    let ids = selector.matches('#').count() as u16;
+    let classes = (selector.matches('.').count() + selector.matches('[').count()) as u16;
+    let tags = u16::from(
+        selector
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_alphabetic()),
+    );
+    ids.saturating_mul(100)
+        .saturating_add(classes.saturating_mul(10))
+        .saturating_add(tags)
 }
 
+/// Match one compound selector (for example article.card#main[data-kind=hero]).
+/// Descendant, child, sibling and pseudo-class selectors remain future work.
 fn selector_matches(selector: &str, element: &Element) -> bool {
     let selector = selector.trim();
-    if let Some(id) = selector.strip_prefix('#') {
-        element.attr("id") == Some(id)
-    } else if let Some(class) = selector.strip_prefix('.') {
-        element.attr("class").is_some_and(|classes| classes.split_whitespace().any(|c| c == class))
-    } else {
-        selector.eq_ignore_ascii_case(&element.tag)
+    if selector.is_empty()
+        || selector.chars().any(char::is_whitespace)
+        || selector.contains(['>', '+', '~', ':', ','])
+    {
+        return false;
     }
+
+    let chars = selector.chars().collect::<Vec<_>>();
+    let mut cursor = 0usize;
+
+    // Optional type selector or universal selector.
+    if chars.first().is_some_and(|character| *character != '#' && *character != '.' && *character != '[') {
+        let start = cursor;
+        while cursor < chars.len() && (chars[cursor].is_ascii_alphanumeric() || matches!(chars[cursor], '-' | '_')) {
+            cursor += 1;
+        }
+        if cursor == start {
+            return false;
+        }
+        let tag = chars[start..cursor].iter().collect::<String>();
+        if tag != "*" && !tag.eq_ignore_ascii_case(&element.tag) {
+            return false;
+        }
+    }
+
+    while cursor < chars.len() {
+        match chars[cursor] {
+            '#' | '.' => {
+                let kind = chars[cursor];
+                cursor += 1;
+                let start = cursor;
+                while cursor < chars.len() && (chars[cursor].is_ascii_alphanumeric() || matches!(chars[cursor], '-' | '_')) {
+                    cursor += 1;
+                }
+                if cursor == start {
+                    return false;
+                }
+                let token = chars[start..cursor].iter().collect::<String>();
+                if kind == '#' {
+                    if element.attr("id") != Some(token.as_str()) {
+                        return false;
+                    }
+                } else if !element.attr("class")
+                    .is_some_and(|classes| classes.split_whitespace().any(|class| class == token))
+                {
+                    return false;
+                }
+            }
+            '[' => {
+                cursor += 1;
+                let start = cursor;
+                while cursor < chars.len() && chars[cursor] != ']' {
+                    cursor += 1;
+                }
+                if cursor >= chars.len() {
+                    return false;
+                }
+                let expression = chars[start..cursor].iter().collect::<String>();
+                cursor += 1;
+                let (name, expected) = if let Some((name, value)) = expression.split_once('=') {
+                    let expected = value.trim().trim_matches('"').trim_matches(char::from(39));
+                    (name.trim(), Some(expected))
+                } else {
+                    (expression.trim(), None)
+                };
+                if name.is_empty() {
+                    return false;
+                }
+                let Some(actual) = element.attr(name) else {
+                    return false;
+                };
+                if expected.is_some_and(|value| value != actual) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+
+    true
 }
 
 fn merge_style(base: &mut Style, add: &Style) {
@@ -687,6 +772,17 @@ mod tests {
         let sheet = collect_styles(&doc);
         assert_eq!(sheet.rules.len(), 1);
         assert_eq!(sheet.rules[0].selector, "p");
+    }
+
+    #[test]
+    fn matches_compound_type_class_id_and_attribute_selectors() {
+        let document = parse_html(r#"<article id="hero" class="card featured" data-kind="story">Text</article>"#);
+        let Node::Element(element) = &document.children[0] else { panic!("expected article") };
+        assert!(selector_matches(r#"article.card#hero[data-kind="story"]"#, element));
+        assert!(selector_matches(".featured", element));
+        assert!(!selector_matches("article.card#other", element));
+        assert!(!selector_matches(r#"article[data-kind="video"]"#, element));
+        assert!(!selector_matches("article > .card", element));
     }
 
     #[test]
