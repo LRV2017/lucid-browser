@@ -146,14 +146,24 @@ pub fn parse_html(source: &str) -> Document {
             }
         }
 
-        // Handle common omitted paragraph/list-item endings without attempting
-        // the complete HTML5 parsing algorithm.
-        if matches!(tag.as_str(), "p" | "li" | "dt" | "dd") {
-            if stack.last().is_some_and(|parent| parent.tag == tag) {
-                if let Some(element) = stack.pop() {
-                    append_node(&mut stack, &mut roots, Node::Element(element));
-                }
-            }
+        // Recover a few very common omitted end tags. This is intentionally
+        // conservative and is not a replacement for the WHATWG tree builder.
+        if matches!(
+            tag.as_str(),
+            "address" | "article" | "aside" | "blockquote" | "div" | "dl" | "fieldset"
+                | "footer" | "form" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                | "header" | "hr" | "main" | "nav" | "ol" | "p" | "pre" | "section"
+                | "table" | "ul"
+        ) {
+            close_open_element(&mut stack, &mut roots, &["p"]);
+        }
+        match tag.as_str() {
+            "li" => close_open_element(&mut stack, &mut roots, &["li"]),
+            "dt" | "dd" => close_open_element(&mut stack, &mut roots, &["dt", "dd"]),
+            "option" => close_open_element(&mut stack, &mut roots, &["option"]),
+            "tr" => close_open_element(&mut stack, &mut roots, &["tr"]),
+            "td" | "th" => close_open_element(&mut stack, &mut roots, &["td", "th"]),
+            _ => {}
         }
 
         let element = Element { tag: tag.clone(), attributes, children: Vec::new() };
@@ -181,6 +191,17 @@ pub fn parse_html(source: &str) -> Document {
     }
 
     Document { children: roots }
+}
+
+fn close_open_element(stack: &mut Vec<Element>, roots: &mut Vec<Node>, targets: &[&str]) {
+    let Some(position) = stack.iter().rposition(|element| targets.contains(&element.tag.as_str())) else {
+        return;
+    };
+    while stack.len() > position {
+        if let Some(element) = stack.pop() {
+            append_node(stack, roots, Node::Element(element));
+        }
+    }
 }
 
 fn find_raw_text_end_tag(chars: &[char], from: usize, tag: &str) -> Option<usize> {
@@ -258,13 +279,60 @@ fn read_attribute_value(chars: &[char], cursor: &mut usize) -> String {
 }
 
 fn decode_entities(input: &str) -> String {
-    input
-        .replace("&nbsp;", "\u{00a0}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+    let chars = input.chars().collect::<Vec<_>>();
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while cursor < chars.len() {
+        if chars[cursor] != '&' {
+            output.push(chars[cursor]);
+            cursor += 1;
+            continue;
+        }
+
+        let Some(relative_end) = chars[cursor + 1..]
+            .iter()
+            .take(16)
+            .position(|character| *character == ';')
+        else {
+            output.push('&');
+            cursor += 1;
+            continue;
+        };
+        let end = cursor + 1 + relative_end;
+        let entity = chars[cursor + 1..end].iter().collect::<String>();
+        let decoded = if let Some(number) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+            u32::from_str_radix(number, 16).ok().and_then(char::from_u32)
+        } else if let Some(number) = entity.strip_prefix('#') {
+            number.parse::<u32>().ok().and_then(char::from_u32)
+        } else {
+            match entity.as_str() {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{00a0}'),
+                "copy" => Some('\u{00a9}'),
+                "reg" => Some('\u{00ae}'),
+                "trade" => Some('\u{2122}'),
+                "mdash" => Some('\u{2014}'),
+                "ndash" => Some('\u{2013}'),
+                "hellip" => Some('\u{2026}'),
+                _ => None,
+            }
+        };
+
+        if let Some(character) = decoded {
+            output.push(character);
+            cursor = end + 1;
+        } else {
+            output.push('&');
+            cursor += 1;
+        }
+    }
+
+    output
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -584,6 +652,31 @@ mod tests {
         assert_eq!(main.tag, "main");
         assert_eq!(main.attr("id"), Some("root"));
         assert_eq!(main.children.len(), 2);
+    }
+
+    #[test]
+    fn closes_common_optional_end_tags_and_decodes_numeric_entities() {
+        let document = parse_html("<p>First<p>Second &copy; &#x1F680;<ul><li>One<li>Two</ul>");
+        let Node::Element(first) = &document.children[0] else { panic!("expected first paragraph") };
+        let Node::Element(second) = &document.children[1] else { panic!("expected second paragraph") };
+        assert_eq!(collect_element_text(first), "First");
+        assert_eq!(collect_element_text(second), "Second © 🚀");
+        let Node::Element(list) = &document.children[2] else { panic!("expected list") };
+        assert_eq!(list.children.len(), 2);
+    }
+
+    fn collect_element_text(element: &Element) -> String {
+        fn collect(nodes: &[Node], output: &mut String) {
+            for node in nodes {
+                match node {
+                    Node::Text(text) => output.push_str(text),
+                    Node::Element(element) => collect(&element.children, output),
+                }
+            }
+        }
+        let mut output = String::new();
+        collect(&element.children, &mut output);
+        output
     }
 
     #[test]
