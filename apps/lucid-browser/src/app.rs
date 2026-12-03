@@ -385,8 +385,8 @@ impl LucidApp {
         let repaint = ctx.clone();
         let protection_enabled = self.profile.navigation_protection;
         let network_limit = self.profile.navigation_limit_kib;
+        let adblocker = self.adblocker.clone();
         thread::spawn(move || {
-            let adblocker = self.adblocker.clone();
             let event = match load_page(&url, protection_enabled, network_limit, adblocker) {
                 Ok(page) => BrowserEvent::PageLoaded { tab_id, generation, page },
                 Err(message) => BrowserEvent::NavigationFailed { tab_id, generation, message },
@@ -841,6 +841,19 @@ impl LucidApp {
             });
         });
         ui.separator();
+        if !page.script_logs.is_empty() || !page.script_errors.is_empty() {
+            ui.collapsing(
+                format!("Lucid Script · {} log(s), {} error(s)", page.script_logs.len(), page.script_errors.len()),
+                |ui| {
+                    for line in &page.script_logs {
+                        ui.label(RichText::new(line).monospace().size(11.0).color(Color32::from_rgb(50, 130, 90)));
+                    }
+                    for error in &page.script_errors {
+                        ui.label(RichText::new(error).monospace().size(11.0).color(Color32::from_rgb(190, 80, 80)));
+                    }
+                },
+            );
+        }
         let width = ui.available_width().max(320.0);
         let layout = layout_document(&page.document, &page.stylesheet, width);
         let mut followed_link: Option<String> = None;
