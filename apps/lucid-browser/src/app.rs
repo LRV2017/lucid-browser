@@ -1239,7 +1239,8 @@ impl eframe::App for LucidApp {
 }
 
 fn is_web_url(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
+    url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        || url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
 }
 
 fn count_text_matches(nodes: &[Node], query: &str) -> usize {
@@ -1276,7 +1277,11 @@ fn normalize_address(input: &str) -> String {
     if value.is_empty() || value == "lucid://home" { return "lucid://home".into(); }
     if value == "lucid://demo" { return value.into(); }
     let lower = value.to_ascii_lowercase();
-    if lower.starts_with("https://") || lower.starts_with("http://") { return value.to_owned(); }
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return reqwest::Url::parse(value)
+            .map(|url| url.to_string())
+            .unwrap_or_else(|_| value.to_owned());
+    }
     if value.split_once(':').is_some_and(|(scheme, _)| {
         !scheme.is_empty() && scheme.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
     }) && !value.chars().any(char::is_whitespace) {
@@ -1518,11 +1523,11 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
         </body></html>"##;
         return Ok(html.into());
     }
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !is_web_url(url) {
         return Err("Lucid currently supports HTTP and HTTPS web addresses only. Local-file access is not enabled in this prototype.".into());
     }
     let client = reqwest::blocking::Client::builder()
-        .user_agent("LucidBrowser/0.0.2 (experimental independent engine)")
+        .user_agent("LucidBrowser/0.0.3 (independent experimental engine)")
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::limited(8))
         .build()
@@ -1531,7 +1536,8 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
     if !response.status().is_success() { return Err(format!("Server returned {}", response.status())); }
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !content_type.contains("text/html") && !content_type.contains("application/xhtml+xml") {
+    let content_type_lower = content_type.to_ascii_lowercase();
+    if !content_type_lower.contains("text/html") && !content_type_lower.contains("application/xhtml+xml") {
         return Err(format!("This prototype currently displays HTML documents only (received {content_type})."));
     }
     if response.content_length().is_some_and(|length| length > MAX_HTML_DOCUMENT_BYTES) {
@@ -1565,6 +1571,14 @@ pub fn run_lucid() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_normalization_accepts_case_insensitive_http_schemes() {
+        assert_eq!(normalize_address("HTTPS://EXAMPLE.COM/path"), "https://example.com/path");
+        assert_eq!(normalize_address("HTTP://Example.com"), "http://example.com/");
+        assert!(is_web_url("HTTPS://example.com"));
+        assert!(is_web_url("HTTP://example.com"));
+    }
 
     #[test]
     fn address_normalization_handles_sites_and_searches() {
