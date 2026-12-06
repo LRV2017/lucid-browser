@@ -1,67 +1,75 @@
 # Lucid Browser Architecture
 
-## Product boundaries
+## Non-negotiable product boundary
 
-- `apps/lucid-browser`: native eframe/egui desktop shell, tabs, workspaces, address handling, profile, bookmarks, history, downloads, browser controls and current CEF integration.
-- `apps/lucid-browser/src/cef_host.rs`: Windows CEF host, browser client callbacks, keyboard bridge and request interception.
-- `crates/lucid-engine`: Lucid-owned experimental HTML parsing, DOM data structures, CSS subset, resource loading, layout and paint operation generation.
-- CEF currently supplies Chromium web-platform behavior for ordinary websites in the Windows build. It is not WebView2 and must not be represented as code implemented by `lucid-engine`.
+Lucid is an independent browser implementation. The application must not embed or delegate page rendering to Chromium, CEF, Microsoft Edge WebView2, Blink, WebKit or Gecko. Lucid owns its browser shell and page engine.
 
-## Current navigation/rendering paths
+General-purpose libraries may provide low-level capabilities such as HTTP transport, TLS, serialization, image decoding, GPU abstraction and native windows. These libraries must not replace the browser's HTML, DOM, CSS, JavaScript, layout, navigation, security or rendering implementations.
 
-Ordinary website path:
+## Current code boundaries
 
-```text
-Lucid address bar and tab shell
-          |
-          v
-Native browser process / CEF host
-          |
-          v
-Bundled Chromium Embedded Framework
-          |
-          +--> Chromium HTML / DOM / CSS / JavaScript / networking / media
-          |
-          v
-Native child browser surface inside Lucid window
-```
+- `apps/lucid-browser`: native eframe/egui application, tabs, workspaces, navigation UI, profile, bookmarks, history, downloads, appearance, settings and browser service coordination.
+- `crates/lucid-engine`: Lucid-owned HTML parser and document representation, CSS subset, resource discovery, layout primitives, paint operation generation, mutable DOM node/document primitives, event propagation and tuple-origin/CORS helpers. None of these modules is standards-complete.
+- `crates/lucid-script`: original bounded interpreter prototype. It has a small JavaScript-like syntax and deliberately limited host access. It is not a full ECMAScript engine.
+- `apps/lucid-browser/src/adblock.rs`: filter-list lifecycle and request matching.
+- `apps/lucid-browser/src/downloads.rs`: user-initiated bounded downloads.
+- `apps/lucid-browser/src/persistence.rs`: local profile, history, bookmarks and session data.
+- `crates/lucid-engine/src/resource.rs`: HTTP(S) resource fetching and resource discovery.
 
-Independent engine experimentation path:
+## Current navigation/rendering path
 
 ```text
-Lucid demo / engine test input
-          |
-          v
-Lucid resource loader
-          |
-          v
-Lucid HTML parser and early document tree
-          |
-          v
-Limited CSS parser and cascade
-          |
-          v
-Early block layout and paint operations
-          |
-          v
-egui text / shape / image painter
+Lucid native window / tab / address bar
+                |
+                v
+        Lucid navigation controller
+                |
+                v
+       Lucid request / protection layer
+                |
+                v
+    Lucid HTTP(S) resource loading
+                |
+                v
+       Lucid HTML tokenizer / parser
+                |
+                +------> Lucid Script (restricted inline subset)
+                |
+                v
+        Lucid CSS parsing / cascade
+                |
+                v
+          Lucid layout prototype
+                |
+                v
+         Lucid paint operations
+                |
+                v
+         Native egui painter
 ```
 
-The CEF path provides broad compatibility through Chromium, subject to the bundled CEF version, build configuration and platform support. The Lucid path is deliberately separate and experimental. Do not infer that a feature supported by CEF is already implemented in the Lucid engine.
+This is a real independent rendering path, but it is still a prototype. External scripts are not loaded or executed. The current HTML and CSS implementations are limited, and the script interpreter is not ECMAScript-compliant.
 
-## Lucid engine current scope
+## Target process architecture
 
-- HTML tokenizer/parser prototype and simple document node model.
-- Limited style parsing/cascade and basic layout/paint structures.
-- Bounded resource loading and selected raster image decoding in the experimental rendering path.
-- No standards-complete HTML tree builder, DOM/Web IDL, CSSOM, JavaScript runtime, full CSS layout, Web APIs, browser storage or production media pipeline.
+The intended production model separates privileged browser UI and profile services from site renderers, network services, GPU compositing and utility tasks:
 
-## Target architecture
+- **Browser process:** windows, tabs, browser chrome, user interaction, profiles and process lifecycle.
+- **Renderer process:** per-site HTML, DOM, CSS, script execution, layout and page painting. DOM nodes should own event targets; the current prototype already links their event propagation parent chain, but does not expose event listeners to scripts.
+- **Network process:** socket access, TLS, HTTP cache, cookies, request filtering and proxy/DNS policy.
+- **GPU process:** compositing, rasterization, WebGL/WebGPU and hardware video decode.
+- **Utility processes:** audio, storage, extension execution, crash handling and other isolated work.
 
-The long-term engine target and subsystem requirements are maintained in [WEB_PLATFORM_SPEC.md](WEB_PLATFORM_SPEC.md). The planned architecture separates browser, renderer, network, GPU and utility processes, with typed IPC, shared-memory transport where appropriate, origin isolation, permission controls and Windows sandboxing. These are target requirements, not current guarantees.
+The process model requires typed/versioned IPC, strict message validation, memory/resource budgets, crash containment and explicit ownership of shared memory. These target processes are not yet implemented.
 
-## Security considerations
+## Security boundaries required before general browsing
 
-CEF's security properties depend on its build, sandbox bootstrap, process configuration and runtime. The independent Lucid renderer currently lacks production-grade process isolation and a complete browser security model. Do not assume that the experimental renderer has Chromium's sandbox or origin protections.
+- Strict URL parsing, safe redirects, TLS verification and safe certificate-error UX.
+- Same-Origin Policy, CORS, CSP, CORP/COOP/COEP, mixed-content rules and secure-context policy.
+- Origin-keyed cookies/storage, partitioning, quota enforcement and private profiles.
+- Sandboxed renderer processes with least privilege, site isolation and tested Windows mitigations.
+- Per-origin camera, microphone, location, notification, clipboard and device API permissions.
+- Safe download handling, file-type warnings, phishing/malware protection and crash recovery.
+- Fuzzing for HTML, CSS, URLs, resource formats, script parsing and IPC; dependency auditing and independent security review.
 
-Before replacing CEF, Lucid must demonstrate strict URL handling, TLS verification, Same-Origin Policy, CORS, CSP, mixed-content enforcement, secure cookies/storage, permission prompts, sandboxed renderer processes, validated IPC, safe downloads, crash containment, fuzzing and independent security review. Do not use experimental engine builds for sensitive browsing.
+No sandbox, origin-policy or Chrome/WebView2 security parity claim is valid until implemented and verified with tests. Experimental builds must not be used for sensitive accounts or payments.

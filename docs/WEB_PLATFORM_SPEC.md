@@ -1,16 +1,17 @@
 # Lucid Web Platform and Browser Engine Specification
 
 **Status:** Target requirements and engineering backlog. This document does not claim these features are implemented.
-**Product direction:** A native Lucid browser shell and, over time, a Lucid-owned standards-based web engine. Chromium Embedded Framework (CEF) currently supplies modern website compatibility in the Windows build while the independent `lucid-engine` crate remains an early prototype. Any eventual replacement of CEF must pass the compatibility, security, performance and conformance gates in this document.
+**Product direction:** An independent native browser shell and a Lucid-owned standards-based web engine. Lucid must not embed Chromium, CEF, WebView2, Blink, WebKit or Gecko. The current lucid-engine and lucid-script crates are early prototypes; modern website compatibility is intentionally not claimed yet. All browser features must be implemented in Lucid and pass the compatibility, security, performance and conformance gates in this document.
 
 ## Implementation truth and principles
 
 - Keep the native Lucid UI, tab/workspace model, profile UX and product identity independent from the page engine.
-- Treat the existing CEF path as the current compatibility path for ordinary websites; do not describe CEF capabilities as Lucid-engine implementations.
+- Keep every browser subsystem owned by Lucid. General-purpose libraries may provide transport, TLS, codecs, GPU abstractions and OS primitives, but no embedded browser engine may supply page parsing, DOM, CSS, JavaScript or rendering.
 - Grow `crates/lucid-engine` behind explicit feature gates and test suites. Do not route everyday sites to an incomplete renderer merely to claim independence.
 - Prefer standards and upstream conformance suites over ad-hoc compatibility claims: WHATWG HTML, CSSWG specifications, Web IDL, ECMAScript, Web Platform Tests (WPT), Test262, WebGL conformance and relevant media tests.
 - Implement security boundaries before exposing powerful APIs. Permissions, origin isolation, sandboxing and safe defaults are architecture requirements, not optional polish.
 - Track each capability as **Not started**, **Prototype**, **In progress**, or **Verified**. “Verified” requires automated tests and documented platform coverage; a compiling build alone is not verification.
+- Current prototype additions include mutable DOM nodes, event-target propagation, tuple-origin/CORS helpers and an initial mixed-content check. These foundations are not standards-complete and are not yet fully wired into script-exposed Web APIs.
 - Build incrementally. The complete scope below is a multi-year browser-engine program, not one commit or a realistic single release.
 
 ## 1. HTML and DOM engine
@@ -107,7 +108,7 @@
 ## 4. JavaScript runtime and browser Web APIs
 
 ### ECMAScript and scheduling
-- [ ] Select and integrate a maintained JavaScript engine (for example V8 via rusty_v8 or SpiderMonkey); document ABI, update and security strategy.
+- [ ] Expand lucid-script into a standards-based ECMAScript runtime with garbage collection, modules, realms, bytecode/JIT strategy and a documented security model. The current bounded interpreter is only a prototype and must not be represented as full JavaScript.
 - [ ] ECMAScript language support through the current target edition, garbage collection, JIT policy and WebAssembly.
 - [ ] Realms, execution contexts, modules, strict mode, exceptions and host hooks.
 - [ ] HTML event loop: task sources, macrotasks, microtask checkpoints, Promise jobs, queueMicrotask, timers, requestAnimationFrame and requestIdleCallback.
@@ -227,4 +228,4 @@ These phases are dependency-ordered engineering milestones, not promised dates.
 - Do not bundle DRM capabilities such as Widevine without the necessary licensing and platform agreements.
 - Do not expose hardware/device APIs without secure-context, permission, user-activation and revocation controls.
 - Do not promise all codecs, GPU backends, OS sandbox mitigations or APIs on every Windows device; capability detection and graceful fallback are required.
-- Do not remove the current CEF compatibility path until the independent engine passes the release gates and a migration decision is documented.
+- Do not add an embedded browser engine as a compatibility shortcut. Keep experimental builds clearly labeled and do not claim Chrome/Firefox/WebView2 compatibility until Lucid passes the relevant conformance and security gates.

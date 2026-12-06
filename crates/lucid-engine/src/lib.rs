@@ -6,6 +6,12 @@
 //! It is not HTML5/CSS conformance complete and does not execute JavaScript.
 
 pub mod resource;
+pub mod dom;
+pub mod html;
+pub mod layout;
+pub mod style;
+pub mod origin;
+pub mod events;
 
 use std::collections::BTreeMap;
 
@@ -142,14 +148,24 @@ pub fn parse_html(source: &str) -> Document {
             }
         }
 
-        // Handle common omitted paragraph/list-item endings without attempting
-        // the complete HTML5 parsing algorithm.
-        if matches!(tag.as_str(), "p" | "li" | "dt" | "dd") {
-            if stack.last().is_some_and(|parent| parent.tag == tag) {
-                if let Some(element) = stack.pop() {
-                    append_node(&mut stack, &mut roots, Node::Element(element));
-                }
-            }
+        // Recover a few very common omitted end tags. This is intentionally
+        // conservative and is not a replacement for the WHATWG tree builder.
+        if matches!(
+            tag.as_str(),
+            "address" | "article" | "aside" | "blockquote" | "div" | "dl" | "fieldset"
+                | "footer" | "form" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                | "header" | "hr" | "main" | "nav" | "ol" | "p" | "pre" | "section"
+                | "table" | "ul"
+        ) {
+            close_open_element(&mut stack, &mut roots, &["p"]);
+        }
+        match tag.as_str() {
+            "li" => close_open_element(&mut stack, &mut roots, &["li"]),
+            "dt" | "dd" => close_open_element(&mut stack, &mut roots, &["dt", "dd"]),
+            "option" => close_open_element(&mut stack, &mut roots, &["option"]),
+            "tr" => close_open_element(&mut stack, &mut roots, &["tr"]),
+            "td" | "th" => close_open_element(&mut stack, &mut roots, &["td", "th"]),
+            _ => {}
         }
 
         let element = Element { tag: tag.clone(), attributes, children: Vec::new() };
@@ -177,6 +193,17 @@ pub fn parse_html(source: &str) -> Document {
     }
 
     Document { children: roots }
+}
+
+fn close_open_element(stack: &mut Vec<Element>, roots: &mut Vec<Node>, targets: &[&str]) {
+    let Some(position) = stack.iter().rposition(|element| targets.contains(&element.tag.as_str())) else {
+        return;
+    };
+    while stack.len() > position {
+        if let Some(element) = stack.pop() {
+            append_node(stack, roots, Node::Element(element));
+        }
+    }
 }
 
 fn find_raw_text_end_tag(chars: &[char], from: usize, tag: &str) -> Option<usize> {
@@ -254,13 +281,60 @@ fn read_attribute_value(chars: &[char], cursor: &mut usize) -> String {
 }
 
 fn decode_entities(input: &str) -> String {
-    input
-        .replace("&nbsp;", "\u{00a0}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+    let chars = input.chars().collect::<Vec<_>>();
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while cursor < chars.len() {
+        if chars[cursor] != '&' {
+            output.push(chars[cursor]);
+            cursor += 1;
+            continue;
+        }
+
+        let Some(relative_end) = chars[cursor + 1..]
+            .iter()
+            .take(16)
+            .position(|character| *character == ';')
+        else {
+            output.push('&');
+            cursor += 1;
+            continue;
+        };
+        let end = cursor + 1 + relative_end;
+        let entity = chars[cursor + 1..end].iter().collect::<String>();
+        let decoded = if let Some(number) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+            u32::from_str_radix(number, 16).ok().and_then(char::from_u32)
+        } else if let Some(number) = entity.strip_prefix('#') {
+            number.parse::<u32>().ok().and_then(char::from_u32)
+        } else {
+            match entity.as_str() {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{00a0}'),
+                "copy" => Some('\u{00a9}'),
+                "reg" => Some('\u{00ae}'),
+                "trade" => Some('\u{2122}'),
+                "mdash" => Some('\u{2014}'),
+                "ndash" => Some('\u{2013}'),
+                "hellip" => Some('\u{2026}'),
+                _ => None,
+            }
+        };
+
+        if let Some(character) = decoded {
+            output.push(character);
+            cursor = end + 1;
+        } else {
+            output.push('&');
+            cursor += 1;
+        }
+    }
+
+    output
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -339,19 +413,109 @@ fn parse_px(value: &str) -> Option<f32> {
     value.trim_end_matches("px").trim().parse::<f32>().ok()
 }
 
-fn selector_specificity(selector: &str) -> u8 {
-    if selector.starts_with('#') { 3 } else if selector.starts_with('.') { 2 } else { 1 }
+fn selector_specificity(selector: &str) -> u16 {
+    let ids = selector.matches('#').count() as u16;
+    let classes = (selector.matches('.').count() + selector.matches('[').count()) as u16;
+    let tags = if selector
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_alphabetic())
+    {
+        1u16
+    } else {
+        0u16
+    };
+    ids.saturating_mul(100)
+        .saturating_add(classes.saturating_mul(10))
+        .saturating_add(tags)
 }
 
+/// Match one compound selector (for example article.card#main[data-kind=hero]).
+/// Descendant, child, sibling and pseudo-class selectors remain future work.
 fn selector_matches(selector: &str, element: &Element) -> bool {
     let selector = selector.trim();
-    if let Some(id) = selector.strip_prefix('#') {
-        element.attr("id") == Some(id)
-    } else if let Some(class) = selector.strip_prefix('.') {
-        element.attr("class").is_some_and(|classes| classes.split_whitespace().any(|c| c == class))
-    } else {
-        selector.eq_ignore_ascii_case(&element.tag)
+    if selector.is_empty()
+        || selector.chars().any(char::is_whitespace)
+        || selector.chars().any(|character| matches!(character, '>' | '+' | '~' | ':' | ','))
+    {
+        return false;
     }
+
+    let chars = selector.chars().collect::<Vec<_>>();
+    let mut cursor = 0usize;
+
+    // Optional type selector or universal selector.
+    if chars.first() == Some(&'*') {
+        cursor += 1;
+    } else if chars.first().is_some_and(|character| *character != '#' && *character != '.' && *character != '[') {
+        let start = cursor;
+        while cursor < chars.len() && (chars[cursor].is_ascii_alphanumeric() || matches!(chars[cursor], '-' | '_')) {
+            cursor += 1;
+        }
+        if cursor == start {
+            return false;
+        }
+        let tag = chars[start..cursor].iter().collect::<String>();
+        if !tag.eq_ignore_ascii_case(&element.tag) {
+            return false;
+        }
+    }
+
+    while cursor < chars.len() {
+        match chars[cursor] {
+            '#' | '.' => {
+                let kind = chars[cursor];
+                cursor += 1;
+                let start = cursor;
+                while cursor < chars.len() && (chars[cursor].is_ascii_alphanumeric() || matches!(chars[cursor], '-' | '_')) {
+                    cursor += 1;
+                }
+                if cursor == start {
+                    return false;
+                }
+                let token = chars[start..cursor].iter().collect::<String>();
+                if kind == '#' {
+                    if element.attr("id") != Some(token.as_str()) {
+                        return false;
+                    }
+                } else if !element.attr("class")
+                    .is_some_and(|classes| classes.split_whitespace().any(|class| class == token.as_str()))
+                {
+                    return false;
+                }
+            }
+            '[' => {
+                cursor += 1;
+                let start = cursor;
+                while cursor < chars.len() && chars[cursor] != ']' {
+                    cursor += 1;
+                }
+                if cursor >= chars.len() {
+                    return false;
+                }
+                let expression = chars[start..cursor].iter().collect::<String>();
+                cursor += 1;
+                let (name, expected) = if let Some((name, value)) = expression.split_once('=') {
+                    let expected = value.trim().trim_matches('"').trim_matches(char::from(39));
+                    (name.trim(), Some(expected))
+                } else {
+                    (expression.trim(), None)
+                };
+                if name.is_empty() {
+                    return false;
+                }
+                let Some(actual) = element.attr(name) else {
+                    return false;
+                };
+                if expected.is_some_and(|value| value != actual) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+
+    true
 }
 
 fn merge_style(base: &mut Style, add: &Style) {
@@ -583,12 +747,50 @@ mod tests {
     }
 
     #[test]
+    fn closes_common_optional_end_tags_and_decodes_numeric_entities() {
+        let document = parse_html("<p>First<p>Second &copy; &#x1F680;<ul><li>One<li>Two</ul>");
+        let Node::Element(first) = &document.children[0] else { panic!("expected first paragraph") };
+        let Node::Element(second) = &document.children[1] else { panic!("expected second paragraph") };
+        assert_eq!(collect_element_text(first), "First");
+        assert_eq!(collect_element_text(second), "Second © 🚀");
+        let Node::Element(list) = &document.children[2] else { panic!("expected list") };
+        assert_eq!(list.children.len(), 2);
+    }
+
+    fn collect_element_text(element: &Element) -> String {
+        fn collect(nodes: &[Node], output: &mut String) {
+            for node in nodes {
+                match node {
+                    Node::Text(text) => output.push_str(text),
+                    Node::Element(element) => collect(&element.children, output),
+                }
+            }
+        }
+        let mut output = String::new();
+        collect(&element.children, &mut output);
+        output
+    }
+
+    #[test]
     fn reads_title_and_styles() {
         let doc = parse_html("<html><head><title>Lucid test</title><style>p { color: #123456; }</style></head><body><p>Hi</p></body></html>");
         assert_eq!(document_title(&doc).as_deref(), Some("Lucid test"));
         let sheet = collect_styles(&doc);
         assert_eq!(sheet.rules.len(), 1);
         assert_eq!(sheet.rules[0].selector, "p");
+    }
+
+    #[test]
+    fn matches_compound_type_class_id_and_attribute_selectors() {
+        let document = parse_html(r#"<article id="hero" class="card featured" data-kind="story">Text</article>"#);
+        let Node::Element(element) = &document.children[0] else { panic!("expected article") };
+        assert!(selector_matches(r#"article.card#hero[data-kind="story"]"#, element));
+        assert!(selector_matches(".featured", element));
+        assert!(selector_matches("*", element));
+        assert!(selector_matches("*#hero", element));
+        assert!(!selector_matches("article.card#other", element));
+        assert!(!selector_matches(r#"article[data-kind="video"]"#, element));
+        assert!(!selector_matches("article > .card", element));
     }
 
     #[test]
