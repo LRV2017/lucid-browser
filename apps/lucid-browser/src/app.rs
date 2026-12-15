@@ -1368,38 +1368,57 @@ fn load_page(
         let loader = ResourceLoader::new(MAX_IMAGE_RESOURCE_BYTES)
             .map_err(|error| format!("Could not initialize Lucid's resource loader: {error}"))?;
 
-        // Resource discovery and request classification are performed by Lucid.
-        // HTTPS documents must not fetch active HTTP subresources.
-        let references = discover_document_resources(&document, &base);
-        let mut image_count = 0usize;
-        for reference in references {
-            let request_type = match reference.kind {
-                ResourceKind::Stylesheet => "stylesheet",
-                ResourceKind::Script => "script",
-                ResourceKind::Image => "image",
-                ResourceKind::Font => "font",
-                ResourceKind::Video | ResourceKind::Audio | ResourceKind::Track => "media",
-                ResourceKind::Other => "other",
-            };
-            if source_origin
-                .as_ref()
-                .is_some_and(|origin| origin.is_mixed_content_destination(&reference.url))
-            {
-                continue;
-            }
-            if adblocker.should_block(reference.url.as_str(), url, request_type, "GET") {
-                continue;
-            }
+        // Discover and classify resources before scheduling network work. Lucid's
+        // own request policy and mixed-content checks remain in front of every fetch.
+        // Only CSS and raster images are currently supported by the page painter.
+        let mut scheduled_images = 0usize;
+        let references = discover_document_resources(&document, &base)
+            .into_iter()
+            .filter(|reference| {
+                let request_type = match reference.kind {
+                    ResourceKind::Stylesheet => "stylesheet",
+                    ResourceKind::Image => "image",
+                    ResourceKind::Script => "script",
+                    ResourceKind::Font => "font",
+                    ResourceKind::Video | ResourceKind::Audio | ResourceKind::Track => "media",
+                    ResourceKind::Other => "other",
+                };
 
+                if !matches!(reference.kind, ResourceKind::Stylesheet | ResourceKind::Image) {
+                    return false;
+                }
+                if reference.kind == ResourceKind::Image && scheduled_images >= 32 {
+                    return false;
+                }
+                if source_origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.is_mixed_content_destination(&reference.url))
+                {
+                    return false;
+                }
+                if adblocker.should_block(reference.url.as_str(), url, request_type, "GET") {
+                    return false;
+                }
+                if reference.kind == ResourceKind::Image {
+                    scheduled_images += 1;
+                }
+                true
+            })
+            .take(64)
+            .collect::<Vec<_>>();
+
+        // Stylesheets and images are independent requests, so fetch them through
+        // a bounded worker pool instead of serially waiting for each network RTT.
+        // fetch_many preserves document order so the CSS cascade stays deterministic.
+        let fetched_resources = loader.fetch_many(&references, 8);
+        for (reference, fetched) in references.iter().zip(fetched_resources) {
+            let Ok(resource) = fetched else { continue };
             match reference.kind {
                 ResourceKind::Stylesheet => {
-                    if let Ok(resource) = loader.fetch(&reference) {
-                        let css = String::from_utf8_lossy(&resource.bytes);
-                        stylesheet.rules.extend(parse_stylesheet(&css).rules);
-                    }
+                    let css = String::from_utf8_lossy(&resource.bytes);
+                    stylesheet.rules.extend(parse_stylesheet(&css).rules);
                 }
-                ResourceKind::Image if image_count < 32 => {
-                    let Ok(resource) = loader.fetch(&reference) else { continue };
+                ResourceKind::Image => {
                     let Ok(decoded) = image::load_from_memory(&resource.bytes) else { continue };
                     if u64::from(decoded.width()) * u64::from(decoded.height()) > MAX_IMAGE_PIXELS {
                         continue;
@@ -1410,11 +1429,7 @@ fn load_page(
                         height: rgba.height() as usize,
                         rgba: rgba.into_raw(),
                     });
-                    image_count += 1;
                 }
-                // Scripts are handled by the isolated Lucid Script subset below. External
-                // script downloading is deliberately disabled until module loading and CORS
-                // semantics exist.
                 _ => {}
             }
         }
@@ -1525,11 +1540,10 @@ fn fetch_document(url: &str, protection_enabled: bool, network_limit_kib: u32) -
     if !is_web_url(url) {
         return Err("Lucid currently supports HTTP and HTTPS web addresses only. Local-file access is not enabled in this prototype.".into());
     }
-    let client = reqwest::blocking::Client::builder()
-        .user_agent("LucidBrowser/0.0.3 (independent experimental engine)")
-        .timeout(Duration::from_secs(25))
-        .redirect(reqwest::redirect::Policy::limited(8))
-        .build()
+    // Reuse the same pooled client as page subresources. This preserves
+    // keep-alive connections across navigations and enables HTTP/2 and
+    // negotiated response compression through the shared client configuration.
+    let client = lucid_engine::resource::shared_http_client()
         .map_err(|e| format!("Could not initialize network client: {e}"))?;
     let response = client.get(url).send().map_err(|e| format!("Network request failed: {e}"))?;
     if !response.status().is_success() { return Err(format!("Server returned {}", response.status())); }
