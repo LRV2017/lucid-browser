@@ -923,15 +923,15 @@ impl LucidApp {
                                 let message = format!("Chromium could not load this page: {error:?}");
                                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
                                     tab.loading = false;
-                                    tab.error = Some(message.clone());
                                 }
+                                // CEF's own error page stays inside the live WebView so
+                                // the reload button can retry the same renderer instance.
                                 self.status = message;
                             }
                             egui_webview::WebViewEvent::Crashed { error } => {
                                 let message = format!("Chromium renderer crashed: {error:?}");
                                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
                                     tab.loading = false;
-                                    tab.error = Some(message.clone());
                                 }
                                 self.status = message;
                             }
@@ -1288,14 +1288,12 @@ impl LucidApp {
             }
         };
         ui.label(RichText::new(filter_status).size(11.0).color(palette.muted));
-        ui.label(RichText::new("Includes EasyList, EasyPrivacy and uBlock Origin network lists. Cosmetic hiding and scriptlet injection are not implemented yet.")
+        ui.label(RichText::new("Includes EasyList, EasyPrivacy and uBlock Origin network lists. The current filter service is not yet connected to Chromium subresource requests, so full page ad/tracker blocking is not active on normal websites.")
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
-        ui.label(RichText::new("Lucid Native Engine · HTML / CSS / Layout").color(palette.text));
-        ui.label(RichText::new("Independent HTTP(S), parsing, resource loading and native painting. No embedded browser engine.")
-            .size(11.0).color(palette.muted));
-        ui.label(RichText::new("Lucid Script is a limited interpreter prototype, not full ECMAScript. Modern websites may render incompletely.")
+        ui.label(RichText::new("Websites: Chromium via CEF").color(palette.text));
+        ui.label(RichText::new("The Lucid HTML/CSS/Script engine is retained as an experimental renderer for the local demo page only.")
             .size(11.0).color(palette.muted));
         ui.add_space(12.0);
         if ui.button("Save settings now").clicked() { self.persist_profile(); }
