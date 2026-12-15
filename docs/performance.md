@@ -40,6 +40,7 @@ Lucid native painter
 - The client enables HTTP/2 negotiation and gzip/Brotli decoding through negotiated request features.
 - Independent linked stylesheets and raster images are fetched concurrently with a maximum of eight workers.
 - Resource results are collected by their original index, preserving document order and CSS cascade order.
+- A page-scoped CSS selector index groups rules by ID, class and tag, while attribute-only/other selectors remain in a universal bucket. The full matcher still validates each candidate, and stable specificity sorting preserves the current cascade ordering.
 - The page schedules no more than 64 stylesheet/image requests and no more than 32 images. Existing per-resource byte and image-pixel limits remain in place.
 - These are code changes, not measured performance claims. Windows CI and representative-site tests must pass before the work is marked verified.
 
@@ -60,7 +61,7 @@ Use a local deterministic test server alongside public sites so network variance
 ## Next engine performance gates
 
 1. Add parse/layout/paint phase timings and a repeatable local benchmark harness.
-2. Replace full-page reparse/re-layout with incremental style/layout invalidation for DOM changes.
+2. Build incremental style/layout invalidation on top of the indexed selector resolver so DOM changes do not require a full-page reparse/re-layout.
 3. Add an HTTP cache that respects Cache-Control, Expires, validators, Vary and private-profile boundaries.
 4. Implement streaming HTML parsing so the document can progressively build and paint while the response is arriving.
 5. Add a real scheduler with request priority, preload, defer/async script handling and cancellation.
