@@ -70,3 +70,9 @@ It is not proof of Chrome parity. The current integration paints CEF pages into 
 ## Browser-product features still owned by Lucid
 
 Chromium's page engine does not automatically provide Lucid's entire browser product. Extensions, password/passkey manager, autofill, downloads integration, PDF/printing UX, sync, site permission panels, task manager and settings UI need explicit CEF/browser-shell integration and tests.
+
+## CEF embedding constraints
+
+The selected `egui_webview` backend uses CEF off-screen rendering and uploads page surfaces as textures for egui. The documented implementation renders pages on the CPU rather than using Chrome's native GPU compositor. It is useful for replacing Lucid's prototype web renderer with Chromium's web platform, but does not establish Chrome-class performance. A native accelerated CEF window/compositor may be needed after benchmarking.
+
+The CEF distribution is downloaded during the first build of the CEF-enabled dependency (about 1 GB). A portable Windows package must include `libcef.dll`, the matching CEF runtime DLLs, resources and locales. The app executable alone is not a runnable CEF distribution.
