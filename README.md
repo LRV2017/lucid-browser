@@ -1,48 +1,35 @@
 # Lucid Browser
 
-Lucid is an independent Windows desktop browser project. It does not embed Chromium, CEF, WebView2, Blink, WebKit or Gecko. Lucid owns its navigation shell and the experimental HTML, DOM, CSS, layout, resource and paint code used to display pages.
+Lucid is a Windows desktop browser with its own tabbed interface, workspaces, Calm/Cyberpunk themes, and browser services. It now uses **Chromium Embedded Framework (CEF)** for real website rendering, while Lucid retains control of the browser shell.
 
 ## Architecture
 
-- **Native browser shell:** Rust + eframe/egui. Owns windows, tabs, workspaces, address/search navigation, profiles, bookmarks, history, downloads, appearance and settings.
-- **Lucid Engine:** `crates/lucid-engine`. Owns the current HTML parser, DOM-related structures, CSS parsing, resource discovery, layout primitives and paint operations.
-- **Lucid Script:** `crates/lucid-script`. An original, bounded JavaScript-like interpreter prototype. It currently supports a small language subset and is not ECMAScript-compliant.
-- **Lucid Network:** the browser's HTTP(S) and resource-fetching path uses Rust networking/TLS libraries. Resource loading and page parsing are performed by Lucid code; no embedded browser engine is involved.
-- **Browser services:** profile persistence, ad/tracker request filtering, downloads, performance monitoring and protection controls live in the Lucid application.
+- **Lucid browser shell:** Rust + eframe/egui. Owns windows, tabs, workspaces, address/search navigation, bookmarks, history, downloads, appearance, and settings.
+- **Website engine:** Chromium through CEF and `egui_webview`. Web pages use Chromium's Blink renderer, V8 JavaScript engine, networking, cookies, web storage, and supported browser APIs instead of the prototype page renderer.
+- **Lucid Engine:** `crates/lucid-engine`. A separate experimental HTML/CSS/DOM/layout prototype, retained for the local `lucid://demo` page and standards-engineering experiments.
+- **Lucid Script:** `crates/lucid-script`. A restricted JavaScript-like interpreter prototype. It is not used to execute scripts on normal websites.
+- **Browser services:** local Lucid profile data, initial filter-list ad/tracker blocking, download UI, performance monitoring, and navigation protection.
 
-General-purpose libraries are used for the desktop UI, TLS/network transport, serialization and image decoding. They are not browser engines.
+The Chromium profile (including cookies, localStorage and HTTP cache) is stored under `%APPDATA%/Lucid/ChromiumProfile`. CEF is installed into its per-user cache when first needed; the first visit to a website may show a CEF installation control and require a separate download.
 
-## Current verified scope
+## What this migration provides
 
-- Native browser window, tabs, workspaces and address/search navigation.
-- HTTP(S) document fetching through Lucid's own page-loading path.
-- A limited Lucid-owned HTML parser, mutable DOM node/document primitives, standalone event dispatch (capture/target/bubble), basic CSS parsing/cascade, vertical layout and native paint operations.
-- Bounded raster image decoding and selected linked stylesheet loading.
-- A small inline-script interpreter prototype with execution limits, basic variables/expressions/control flow, `console.log` and `document.title`.
-- Initial tuple-origin and CORS response-policy primitives plus an HTTPS-to-HTTP active-subresource check; these are not yet a complete Same-Origin Policy, Fetch or CORS implementation.
-- Initial filter-list-based network request blocking for top-level pages and the subresources currently loaded by the prototype.
-- Local profiles, bookmarks, history, downloads, themes and basic performance controls.
+- Modern website rendering and full Chromium JavaScript execution rather than Lucid's limited parser/interpreter.
+- Chromium's layout, CSS, image, media, canvas, WebGL and web-platform implementations, subject to the CEF build and embedder configuration.
+- Persistent Chromium cache, cookies and local web storage.
+- Chromium's in-page link navigation and page history, reflected in Lucid's address bar and tab history.
+- User-initiated `target="_blank"` / `window.open` requests opened in new Lucid tabs; unsolicited pop-ups are not automatically opened.
+- Lucid's existing bookmarks, history, workspaces, themes and tab interface remain in place.
 
-These foundations are experimental. They are not a modern, standards-complete browser engine.
+This is a rendering-engine migration, not a claim that every Chrome application feature is finished. See [STATUS.md](STATUS.md) and [docs/chromium-engine.md](docs/chromium-engine.md) for the verified feature matrix and limitations.
 
-## Not implemented yet
+## Important Windows security limitation
 
-Lucid does not yet provide the complete WHATWG HTML tree-construction algorithm, standards-complete DOM/Web IDL and events, production CSS layout, full ECMAScript, DOM bindings, asynchronous event loop, browser APIs, cookies, origin-isolated storage, service workers, WebSockets, WebRTC, HTTP/2 and HTTP/3 policy integration, GPU compositor, WebGL/WebGPU, full audio/video playback, browser extensions, DevTools, PDF/printing, accessibility tree, site isolation or a production Windows renderer sandbox.
+The current `egui_webview` CEF integration documents that Chromium's helper-process sandbox is **not supported on Windows**. Lucid therefore starts CEF with its sandbox disabled. A compromised page may run with the rights of the Lucid user account. Until a supported Windows sandbox and related security controls are implemented and independently tested, do not use this experimental build for banking, payments, sensitive accounts, or other security-critical browsing.
 
-Complex, script-heavy websites are expected to render incorrectly or fail. The inline-script interpreter is a restricted prototype and must not be treated as a general JavaScript runtime. Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing.
+## Build on Windows
 
-## Windows build
-
-GitHub Actions builds and packages the native Lucid executable without downloading or bundling a browser-engine runtime.
-
-1. Open [GitHub Actions](https://github.com/LRV2017/lucid-browser/actions).
-2. Select the latest successful Windows build.
-3. Download the `Lucid-Browser-Windows-x64` artifact.
-4. Extract the ZIP and launch `lucid-browser.exe`.
-
-## Build locally
-
-Install Rust and the Windows build tools, then run:
+Install Rust, the Visual Studio C++ build tools, CMake and Ninja. Then run:
 
 ```powershell
 cargo test --workspace --all-targets
@@ -50,10 +37,14 @@ cargo clippy --workspace --all-targets
 cargo build --release --package lucid-browser
 ```
 
+The first native CEF build requires the CEF C++ wrapper toolchain. The packaged app downloads the matching CEF runtime on first use rather than embedding the large CEF binary archive in the ZIP.
+
+GitHub Actions builds the Windows x64 artifact from [the Actions page](https://github.com/LRV2017/lucid-browser/actions).
+
 ## Engineering standards
 
-The target capability matrix and release gates are documented in [docs/WEB_PLATFORM_SPEC.md](docs/WEB_PLATFORM_SPEC.md). The current implementation status is in [STATUS.md](STATUS.md). Feature claims must follow tested behavior, not planned capability.
+Feature claims must follow tested behavior, not planned capability. Before claiming Chrome parity, Lucid needs repeatable Chrome-vs-Lucid page-load benchmarks, real-site compatibility tests, extension/download/PDF/password-manager feature work, and a supported Windows renderer sandbox.
 
 ## License
 
-Lucid source is MIT. Third-party dependency notices are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Lucid source is MIT. Chromium/CEF and other third-party components retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the CEF distribution's included license files.
