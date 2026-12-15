@@ -1,47 +1,55 @@
 # Lucid Browser — Implementation Status
 
-**Project direction:** An independent browser platform. The Windows application does not embed Chromium, CEF, Microsoft Edge WebView2, Blink, WebKit or Gecko. The app starts the native Lucid executable directly.
+**Project direction:** Lucid owns its native browser shell and uses Chromium through CEF for normal web pages. The independent Lucid Engine remains as an experimental local renderer for `lucid://demo`; it is no longer used to render ordinary HTTP(S) sites.
 
-## Implemented foundations
+## Chromium integration added — build/verification pending
 
-- Native eframe/egui desktop shell with tabs, workspaces, address/search navigation and Lucid Calm / Lucid Cyberpunk themes.
-- HTTP(S) main-document fetching through Lucid's own page-loading path.
-- Lucid-owned limited HTML tokenizer/tree builder used by the current page painter, with common optional-end-tag recovery and common/numeric character references.
-- Basic CSS parsing, small selector set, style defaults and vertical block layout.
-- Resource discovery and bounded loading for linked stylesheets and raster images.
-- Native egui paint operations for text, rectangles and images.
-- Initial ad/tracker request filtering through the Lucid adblock-rust integration, for top-level page requests and the subresources the prototype currently fetches.
-- Original Lucid Script interpreter prototype with bounded source/token/step/nesting limits. Supported features include variables, literals, arithmetic, comparisons, boolean operators, if/else, while, console.log, String/Number/Boolean conversion and document.title.
-- Persistent profile, workspaces, bookmarks, history, session tabs, downloads, theme settings and process-level performance monitoring.
-- Windows build packages only the Lucid executable and project notices; no CEF/Chromium runtime is bundled.
+- Added the CEF-backed `egui_webview` integration to the existing eframe application.
+- HTTP(S) tabs are routed to Chromium rather than the restricted Lucid HTML/CSS/Script pipeline.
+- The Lucid shell continues to own tabs, tab IDs, workspaces, themes, the address bar, bookmarks and browser panels.
+- Chromium cookies, localStorage and HTTP cache are configured to persist under the user's Lucid application-data directory.
+- Chromium page loading/navigation events update the Lucid tab URL, session history, address bar and page title.
+- Back, forward and reload commands are routed to the active Chromium page.
+- Background Chromium tabs are kept alive when another tab is selected or a Lucid browser panel is open.
+- User-initiated new-window requests are opened as new Lucid tabs; unsolicited pop-ups are ignored.
+- CEF can be installed on first use through the webview's CEF download UI.
+- Windows build dependencies now include the CMake/Ninja toolchain required by the CEF wrapper.
 
-## Experimental / incomplete
+These are source-level implementation changes. A successful Windows CI build and real-world testing are still required before the integration is considered verified. No Chrome-equivalent speed claim has been measured yet.
 
-- HTML parsing is not the complete WHATWG tokenizer and tree-construction algorithm.
-- The DOM-related modules and current page-painter document representation are early-stage; complete DOM/Web IDL semantics, live mutation, event dispatch, shadow DOM and browsing contexts are not implemented.
-- CSS is a small subset. Inline formatting, flexbox, grid, positioning, full selectors, CSSOM, fonts and animations are not production-ready.
-- Lucid Script is not full ECMAScript. It has no functions, classes, modules, promises, event loop, workers, JIT, WebAssembly or full browser bindings. Only a restricted inline-script subset is executed. External scripts remain disabled.
-- Networking is currently a bounded HTTP(S) fetch path. It is not yet a complete browser network stack or full HTTP caching, proxy, DoH, HTTP/2 or HTTP/3 implementation.
-- Images are limited to selected raster formats and size caps. SVG, canvas, full image selection and modern graphics APIs are not implemented.
-- Ad/tracker protection is initial network filtering, not a complete uBlock Origin replacement. Cosmetic filtering, scriptlet injection, robust per-site exceptions and full resource interception are still incomplete.
-- The origin and CORS primitives are not yet wired to script fetches, storage or the resource API. Cookies, local/session storage, IndexedDB, Cache API and service workers are not implemented.
-- Audio/video playback, MSE/EME, WebAudio, WebRTC, WebGL/WebGPU and GPU-process compositing are not implemented.
-- Extensions, Chrome/Firefox extension compatibility, DevTools, PDF viewer, printing, password manager, autofill, passkeys and full accessibility support are not implemented.
-- There is no production-grade renderer process isolation, site isolation or Windows sandbox yet.
+## Existing Lucid features
 
-## Security warning
+- Native eframe/egui desktop shell, tabs, workspaces, address/search navigation and Lucid Calm / Lucid Cyberpunk themes.
+- Local profiles, bookmarks, history, saved sessions and downloads UI.
+- Initial ad/tracker filtering and navigation protection.
+- Local performance monitoring and tab memory controls.
+- Experimental local HTML/CSS/layout renderer and restricted Lucid Script interpreter for `lucid://demo`.
 
-The prototype currently parses and paints untrusted remote content in the browser application process. The restricted script interpreter has execution limits and deliberately exposes no filesystem, process or network host APIs, but it is not a security boundary equivalent to a sandboxed renderer. Origin isolation, CSP/CORS/SOP, secure storage, permission mediation, crash containment, fuzzing and independent security review are still required.
+## Not yet Chrome-equivalent
 
-Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing.
+- Chrome Web Store extension installation and full Chrome extension API compatibility.
+- A production password manager, passkeys, secure autofill, payment autofill and Chrome password import.
+- Complete browser download handling integrated with Chromium's download callbacks.
+- A first-class PDF viewer, print preview and full print settings.
+- Built-in translation, sync, cross-device profiles and Google account integration.
+- Chrome-style site permissions, permission indicators, certificate UI, Safe Browsing/phishing protection and granular cookie controls.
+- Browser task manager with per-tab/process metrics.
+- Full accessibility verification and assistive-technology testing.
+- A Chrome-comparable GPU compositing path and performance benchmark suite.
+
+Chromium provides the underlying web platform, but these browser-product features still need Lucid-specific integration. A feature is not complete merely because Chromium has a corresponding capability internally.
+
+## Critical Windows security limitation
+
+The current `egui_webview` CEF integration documents that Chromium's helper-process sandbox is not supported on Windows. Lucid currently launches CEF with `sandbox: false`. Renderer processes therefore do not have the Chromium sandbox boundary. This is not a production-safe general-purpose browser configuration.
+
+**Do not use these builds for banking, payments, sensitive accounts or security-critical browsing.** A Windows sandbox, process isolation validation, permission mediation, update verification, fuzzing and independent security review are release blockers.
 
 ## Next engineering gates
 
-1. Stabilize the independent navigation/resource pipeline and automated test harness.
-2. Implement a real DOM, event model and interoperable HTML tree construction.
-3. Expand CSS parsing, cascade, text shaping and standards-based layout.
-4. Grow Lucid Script toward ECMAScript compatibility and the browser event loop.
-5. Build origin-aware networking, cookies and storage.
-6. Build renderer/GPU process isolation and a verified Windows sandbox before exposing powerful web APIs.
-7. Add media, graphics APIs, extensions, DevTools, accessibility and other browser services.
-8. Track Web Platform Tests, Test262, fuzzing, real-site compatibility, performance and security results before claiming parity.
+1. Get the Windows CEF-enabled build green and fix any API/toolchain incompatibilities.
+2. Exercise the web renderer on script-heavy sites, media, login flows, downloads, new windows, history and session restoration.
+3. Add a reproducible Chrome-vs-Lucid benchmark suite under identical conditions.
+4. Integrate CEF download events, PDF/printing, extensions and browser permission UI.
+5. Resolve the Windows sandbox limitation before general release.
+6. Keep the embedded Chromium version current with security fixes and verify update packages.
