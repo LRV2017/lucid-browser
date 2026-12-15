@@ -550,16 +550,134 @@ fn default_style(tag: &str) -> Style {
     style
 }
 
-fn style_for(element: &Element, sheet: &Stylesheet) -> Style {
-    let mut style = default_style(&element.tag);
-    let mut matches: Vec<&Rule> = sheet.rules.iter().filter(|r| selector_matches(&r.selector, element)).collect();
-    matches.sort_by_key(|r| selector_specificity(&r.selector));
-    for rule in matches { merge_style(&mut style, &rule.declarations); }
-    if let Some(inline) = element.attr("style") { merge_style(&mut style, &parse_declarations(inline)); }
-    if element.tag == "a" {
-        style.link = element.attr("href").map(str::to_owned);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SelectorIndexKey {
+    Id(String),
+    Class(String),
+    Tag(String),
+    Universal,
+}
+
+/// A page-scoped rule index. The old resolver scanned and matched every CSS
+/// rule for every element; this index narrows that work to rules that could
+/// match the element, then runs the full selector matcher and cascade ordering.
+struct StyleResolver<'a> {
+    sheet: &'a Stylesheet,
+    by_id: BTreeMap<String, Vec<usize>>,
+    by_class: BTreeMap<String, Vec<usize>>,
+    by_tag: BTreeMap<String, Vec<usize>>,
+    universal: Vec<usize>,
+}
+
+impl<'a> StyleResolver<'a> {
+    fn new(sheet: &'a Stylesheet) -> Self {
+        let mut resolver = Self {
+            sheet,
+            by_id: BTreeMap::new(),
+            by_class: BTreeMap::new(),
+            by_tag: BTreeMap::new(),
+            universal: Vec::new(),
+        };
+
+        for (index, rule) in sheet.rules.iter().enumerate() {
+            match selector_index_key(&rule.selector) {
+                SelectorIndexKey::Id(value) => resolver.by_id.entry(value).or_default().push(index),
+                SelectorIndexKey::Class(value) => resolver.by_class.entry(value).or_default().push(index),
+                SelectorIndexKey::Tag(value) => resolver.by_tag.entry(value).or_default().push(index),
+                SelectorIndexKey::Universal => resolver.universal.push(index),
+            }
+        }
+
+        resolver
     }
-    style
+
+    fn style_for(&self, element: &Element) -> Style {
+        let mut candidate_indices = self.universal.clone();
+
+        if let Some(id) = element.attr("id") {
+            if let Some(indices) = self.by_id.get(id) {
+                candidate_indices.extend_from_slice(indices);
+            }
+        }
+
+        if let Some(classes) = element.attr("class") {
+            for class in classes.split_whitespace() {
+                if let Some(indices) = self.by_class.get(class) {
+                    candidate_indices.extend_from_slice(indices);
+                }
+            }
+        }
+
+        if let Some(indices) = self.by_tag.get(&element.tag) {
+            candidate_indices.extend_from_slice(indices);
+        }
+
+        candidate_indices.sort_unstable();
+        candidate_indices.dedup();
+
+        let mut matched_indices = candidate_indices
+            .into_iter()
+            .filter(|index| selector_matches(&self.sheet.rules[*index].selector, element))
+            .collect::<Vec<_>>();
+
+        // Stable sorting preserves stylesheet source order for equal specificity.
+        matched_indices.sort_by_key(|index| {
+            selector_specificity(&self.sheet.rules[*index].selector)
+        });
+
+        let mut style = default_style(&element.tag);
+        for index in matched_indices {
+            merge_style(&mut style, &self.sheet.rules[index].declarations);
+        }
+        if let Some(inline) = element.attr("style") {
+            merge_style(&mut style, &parse_declarations(inline));
+        }
+        if element.tag == "a" {
+            style.link = element.attr("href").map(str::to_owned);
+        }
+        style
+    }
+}
+
+fn selector_index_key(selector: &str) -> SelectorIndexKey {
+    let selector = selector.trim();
+    let Some(first) = selector.chars().next() else {
+        return SelectorIndexKey::Universal;
+    };
+
+    // Index by the first simple selector only. Choosing a less selective key
+    // for compound selectors guarantees candidate rules are never missed.
+    if first == '#' || first == '.' {
+        let value = selector[1..]
+            .chars()
+            .take_while(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+            })
+            .collect::<String>();
+        if value.is_empty() {
+            return SelectorIndexKey::Universal;
+        }
+        if first == '#' {
+            SelectorIndexKey::Id(value)
+        } else {
+            SelectorIndexKey::Class(value)
+        }
+    } else if first.is_ascii_alphabetic() {
+        let value = selector
+            .chars()
+            .take_while(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+            })
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if value.is_empty() {
+            SelectorIndexKey::Universal
+        } else {
+            SelectorIndexKey::Tag(value)
+        }
+    } else {
+        SelectorIndexKey::Universal
+    }
 }
 
 pub fn collect_styles(document: &Document) -> Stylesheet {
@@ -631,18 +749,19 @@ pub fn layout_document(document: &Document, sheet: &Stylesheet, viewport_width: 
     let mut output = LayoutOutput::default();
     let width = viewport_width.max(240.0);
     let mut y = 24.0;
-    layout_nodes(&document.children, sheet, 24.0, &mut y, width - 48.0, &mut output.operations, Style::default());
+    let styles = StyleResolver::new(sheet);
+    layout_nodes(&document.children, &styles, 24.0, &mut y, width - 48.0, &mut output.operations, Style::default());
     output.height = (y + 40.0).max(240.0);
     output
 }
 
-fn layout_nodes(nodes: &[Node], sheet: &Stylesheet, x: f32, y: &mut f32, width: f32, ops: &mut Vec<PaintOp>, inherited: Style) {
+fn layout_nodes(nodes: &[Node], styles: &StyleResolver<'_>, x: f32, y: &mut f32, width: f32, ops: &mut Vec<PaintOp>, inherited: Style) {
     for node in nodes {
         match node {
             Node::Text(text) => layout_text(text, x, y, width, &inherited, ops),
             Node::Element(element) => {
                 if matches!(element.tag.as_str(), "head" | "script" | "style" | "meta" | "link" | "title") { continue; }
-                let style = style_for(element, sheet);
+                let style = styles.style_for(element);
                 if style.display == Display::None { continue; }
                 if element.tag == "br" { *y += style.font_size * 1.35; continue; }
                 if element.tag == "hr" {
@@ -662,7 +781,7 @@ fn layout_nodes(nodes: &[Node], sheet: &Stylesheet, x: f32, y: &mut f32, width: 
                 let child_width = (width - pad * 2.0).max(40.0);
                 let mut child_style = style.clone();
                 if element.tag == "a" { child_style.color = Some("#7650BD".to_owned()); }
-                layout_nodes(&element.children, sheet, child_x, y, child_width, ops, child_style);
+                layout_nodes(&element.children, styles, child_x, y, child_width, ops, child_style);
                 if element.tag == "img" {
                     let src = element.attr("src").unwrap_or("").to_owned();
                     let alt = element.attr("alt").unwrap_or("Image").to_owned();
@@ -808,6 +927,24 @@ mod tests {
         let Node::Element(script) = &doc.children[0] else { panic!("expected script element") };
         let Node::Text(contents) = &script.children[0] else { panic!("expected raw text") };
         assert!(contents.contains("a < b"));
+    }
+
+    #[test]
+    fn style_resolver_indexes_rules_and_preserves_specificity_order() {
+        let sheet = parse_stylesheet(
+            "p { color: #111111; } .note { color: #222222; } #hero { color: #333333; } [data-kind=story] { background: #f0f0f0; }",
+        );
+        let document = parse_html(
+            r#"<p id="hero" class="note" data-kind="story">Headline</p>"#,
+        );
+        let Node::Element(element) = &document.children[0] else {
+            panic!("expected paragraph element");
+        };
+
+        let resolver = StyleResolver::new(&sheet);
+        let style = resolver.style_for(element);
+        assert_eq!(style.color.as_deref(), Some("#333333"));
+        assert_eq!(style.background.as_deref(), Some("#f0f0f0"));
     }
 
     #[test]
