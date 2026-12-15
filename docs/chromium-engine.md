@@ -32,6 +32,7 @@ This backend uses CEF off-screen rendering. Pages are painted on the CPU and upl
 - Site permission and certificate-warning UX.
 - Browser task manager and accessibility validation.
 - CEF subresource-request filtering: the current adblock service is not attached to CEF's resource interception hooks.
+- JavaScript dialogs, native file pickers and drag-and-drop (unsupported by the current embedder).
 - Production update verification and rollback.
 
 ## Verification checklist
