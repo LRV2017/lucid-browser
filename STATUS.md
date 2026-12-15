@@ -8,6 +8,7 @@
 - The client is configured for HTTP/2 negotiation and automatic gzip/Brotli response decoding.
 - Stylesheets and raster images are fetched through a bounded worker pool (up to 8 concurrent requests) instead of serial network waits.
 - Results are restored to original document order so stylesheet cascade order remains deterministic.
+- CSS rules are indexed by ID, class and tag (with a universal fallback) once per layout pass; each element only tests its relevant candidate rules instead of scanning the entire stylesheet.
 - The resource stage caps a page at 64 scheduled CSS/image requests and 32 image requests; existing per-resource byte and image-pixel limits remain active.
 
 These changes remove avoidable client setup and sequential resource round trips. They are not a measured Chrome-speed claim; the build and benchmarks still need to pass.
