@@ -381,6 +381,28 @@ impl LucidApp {
             return;
         }
 
+        // Apply Lucid's existing main-frame protections before opening a CEF page.
+        // Full subresource filtering still needs a CEF request-handler integration.
+        if is_web_url(&url) {
+            let protected = self.profile.navigation_protection
+                && protection::is_blocked_navigation(&url);
+            let filtered = self.adblocker.should_block(&url, "", "main_frame", "GET");
+            if protected || filtered {
+                let message = if protected {
+                    "Blocked by Lucid Protect: destination matches the built-in navigation blocklist."
+                } else {
+                    "Blocked by Lucid's filter rules."
+                };
+                let tab = self.active_mut();
+                tab.page = None;
+                tab.error = Some(message.into());
+                tab.loading = false;
+                self.status = "Navigation blocked".into();
+                ctx.request_repaint();
+                return;
+            }
+        }
+
         // Real websites are loaded by Chromium (CEF). The existing Lucid Engine
         // remains available for the local demonstration page while its standards
         // coverage continues to evolve.
@@ -824,6 +846,17 @@ impl LucidApp {
     }
 
     fn draw_page(&mut self, ui: &mut egui::Ui, palette: Palette) {
+        if let Some(error) = self.active().error.clone() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(80.0);
+                ui.label(RichText::new("Unable to load this page").size(24.0).strong().color(Color32::from_rgb(40, 36, 46)));
+                ui.add_space(8.0);
+                ui.label(RichText::new(error).color(Color32::from_rgb(105, 100, 112)));
+                ui.label(RichText::new("Check the address and your internet connection.").size(12.0).color(Color32::from_rgb(105, 100, 112)));
+            });
+            return;
+        }
+
         if is_chromium_document(&self.active().url) {
             let tab_id = self.active().id;
             let current_url = self.active().url.clone();
@@ -946,16 +979,6 @@ impl LucidApp {
             return;
         }
 
-        if let Some(error) = self.active().error.clone() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(80.0);
-                ui.label(RichText::new("Unable to load this page").size(24.0).strong().color(Color32::from_rgb(40, 36, 46)));
-                ui.add_space(8.0);
-                ui.label(RichText::new(error).color(Color32::from_rgb(105, 100, 112)));
-                ui.label(RichText::new("Check the address and your internet connection.").size(12.0).color(Color32::from_rgb(105, 100, 112)));
-            });
-            return;
-        }
         if self.active().loading {
             ui.vertical_centered(|ui| {
                 ui.add_space(80.0);
