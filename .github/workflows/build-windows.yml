@@ -25,6 +25,13 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\\cef
+          key: cef-windows-x64-${{ hashFiles('apps/lucid-browser/Cargo.toml') }}
+
+
       - name: Install CEF native build tools
         shell: pwsh
         run: |
@@ -35,12 +42,18 @@ jobs:
           ninja --version
 
       - name: Run engine and application tests
+        env:
+          CEF_PATH: ${{ runner.temp }}\\cef
         run: cargo test --workspace --all-targets
 
       - name: Run Clippy
+        env:
+          CEF_PATH: ${{ runner.temp }}\\cef
         run: cargo clippy --workspace --all-targets
 
       - name: Build Chromium-backed Lucid browser
+        env:
+          CEF_PATH: ${{ runner.temp }}\\cef
         run: cargo build --release --package lucid-browser
 
       - name: Prepare portable Lucid distribution
@@ -48,6 +61,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/lucid-browser.exe dist/lucid-browser.exe
+          $cefRelease = Join-Path $env:CEF_PATH "Release"
+          $cefResources = Join-Path $env:CEF_PATH "Resources"
+          if (-not (Test-Path (Join-Path $cefRelease "libcef.dll"))) {
+            throw "CEF runtime not found at $cefRelease. Refusing to publish a non-runnable browser ZIP."
+          }
+          if (-not (Test-Path $cefResources)) {
+            throw "CEF resources folder not found at $cefResources. Refusing to publish an incomplete browser ZIP."
+          }
+          Copy-Item (Join-Path $cefRelease "*") dist/ -Force
+          Copy-Item $cefResources dist/ -Recurse -Force
           Copy-Item README.md dist/README.txt
           Copy-Item LICENSE dist/LICENSE.txt
           Copy-Item THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.txt
