@@ -21,7 +21,7 @@ These are source-level implementation changes. A successful Windows CI build and
 
 - Native eframe/egui desktop shell, tabs, workspaces, address/search navigation and Lucid Calm / Lucid Cyberpunk themes.
 - Local profiles, bookmarks, history, saved sessions and downloads UI.
-- Initial ad/tracker filtering and navigation protection.
+- Initial ad/tracker filtering and navigation protection in the legacy loader. CEF main-frame navigation checks are retained, but the filter list is not yet connected to CEF's subresource request handler; comprehensive page-wide ad/tracker blocking is not active on Chromium pages.
 - Local performance monitoring and tab memory controls.
 - Experimental local HTML/CSS/layout renderer and restricted Lucid Script interpreter for `lucid://demo`.
 
