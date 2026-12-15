@@ -33,6 +33,7 @@ A successful Windows CI build and real-site testing are still required. No Chrom
 - Built-in translation, cross-device sync and profile sync.
 - Full site-permission UI, certificate-warning UI and Safe Browsing/phishing protection.
 - Browser task manager with per-tab/process metrics.
+- JavaScript dialogs, file pickers and drag-and-drop are not supported by the current embedder.
 - Full accessibility and assistive-technology validation.
 - Chrome-equivalent native GPU compositing and measured page-load performance.
 - CEF runtime deployment in the Windows portable ZIP: matching DLLs, resources and locales must be staged and verified.
