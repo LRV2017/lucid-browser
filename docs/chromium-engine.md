@@ -2,51 +2,49 @@
 
 ## What changed
 
-Ordinary HTTP(S) pages now render in a CEF-backed `egui_webview::WebView`. Lucid keeps its own navigation chrome, tab model, workspaces, themes and local profile services. The prototype `lucid-engine` renderer remains available only for the local `lucid://demo` page.
+Ordinary HTTP(S) pages are routed through a CEF-backed `egui_webview::WebView`. Lucid retains its own navigation chrome, tab model, workspaces, themes and local profile services. The custom Lucid Engine remains for the local `lucid://demo` page only.
 
-CEF is initialized at the very beginning of `main`. Its webview registry is created from eframe's creation context and serviced from `output_hook`. A stable webview ID is derived from each Lucid tab ID. Hidden tabs are kept alive while other tabs or Lucid browser panels are visible.
+CEF is initialized at the beginning of `main`. The webview registry is created from eframe's creation context and serviced from `output_hook`. Stable webview IDs are derived from Lucid tab IDs. Hidden tabs are kept alive while other tabs or Lucid panels are visible.
 
-## First run
+## Build-time dependency
 
-The package enables the CEF download UI. The first time a page is opened, Lucid may need to download and install the CEF runtime into the per-user cache. The persistent web profile is stored under:
+The published `egui_webview` crate exposes its CEF backend through the `cef` feature. The CEF dependency downloads roughly 1 GB of CEF binaries the first time it is built. Windows additionally needs CMake and Ninja for its C++ wrapper. Set `CEF_PATH` to share a cached CEF download across builds.
 
-```text
-%APPDATA%\Lucid\ChromiumProfile
-```
-
-That directory contains web data including cookies, localStorage and HTTP cache. Do not copy or share it as a generic log bundle.
+CEF is not downloaded by Lucid on first launch. The final Windows distribution must include the CEF runtime DLLs and resources (including locale files) matching the build. Copying only `lucid-browser.exe` does not create a runnable portable browser.
 
 ## Security warning
 
-The currently documented `egui_webview` CEF integration does not support the Chromium sandbox on Windows. Lucid explicitly sets `sandbox: false` so the browser can run, but this removes a critical process boundary. A renderer compromise may execute with the Lucid user's account permissions.
+The current integration documents that Chromium's sandbox is not supported on Windows. Lucid explicitly sets `sandbox: false`, removing a critical process boundary: a renderer exploit may run with the Lucid user's account permissions.
 
 This is an experimental engineering build, not a safe daily-driver browser. Do not use it for banking, payments, password vaults or sensitive accounts until a supported Windows sandbox has been integrated and tested. Do not expose filesystem/process/native operations to page JavaScript.
 
+## Performance limitation
+
+This backend uses CEF off-screen rendering. Pages are painted on the CPU and uploaded as textures for egui; this is not Chrome's native GPU compositor. It may be slower than Chrome for animation, video, high-DPI windows and complex content. No Chrome-vs-Lucid benchmark has been completed. A native accelerated CEF window/compositor may be necessary to meet the original speed target.
+
 ## Current limitations
 
-The existing adblock-rust service is not yet attached to CEF's resource-request interception hooks. Lucid checks its existing navigation blocklist and filter rules before address-bar navigations, but it does not yet filter all scripts, images, frames and other subresources requested by Chromium. Do not treat the legacy filter-list UI as a complete blocker on Chromium pages.\n\nThe integration provides the Chromium web platform for ordinary website content, but it does not yet provide the complete Chrome browser product. The following still require Lucid work:
-
 - Extension installation, permissions and Chrome extension API compatibility.
-- Browser-integrated download events and download protection.
+- Browser-integrated CEF download events and download protection.
 - PDF viewing and print/preview dialogs.
 - Password manager, passkeys and autofill.
 - Built-in translation and cross-device sync.
 - Site permission and certificate-warning UX.
-- Browser task manager, per-site process controls and accessibility validation.
+- Browser task manager and accessibility validation.
+- CEF subresource-request filtering: the current adblock service is not attached to CEF's resource interception hooks.
 - Production update verification and rollback.
-
-The CEF webview is embedded using off-screen rendering. This can introduce additional texture-copy/compositing work compared with Chrome's native window compositor; performance needs to be measured rather than assumed.
 
 ## Verification checklist
 
-- [ ] Windows release build succeeds with CEF features enabled.
-- [ ] First-run CEF install works on a clean Windows machine.
+- [ ] Windows release build succeeds against the published CEF integration.
+- [ ] First CEF build succeeds with the required native toolchain.
+- [ ] Full matching CEF runtime is included in the Windows ZIP.
 - [ ] CEF profile persists cookies and localStorage after restart.
 - [ ] Google, YouTube, Reddit, Discord, GitHub and Wikipedia render and navigate.
-- [ ] Script-heavy login flows work without exposing privileged IPC.
-- [ ] Back, forward, reload, redirects, fragment navigation and client-side routing are correct.
+- [ ] Script-heavy login flows work without privileged IPC.
+- [ ] Back, forward, reload, redirects, fragment navigation and client-side routing work.
 - [ ] Background tabs retain state and are released after tab close.
-- [ ] User-initiated new windows open in a new Lucid tab; pop-ups without a user gesture are blocked.
+- [ ] User-initiated new windows open in a new Lucid tab; unsolicited pop-ups remain blocked.
 - [ ] Downloads, media playback, PDF responses and file dialogs have defined behavior.
 - [ ] Performance is benchmarked against Chrome under identical conditions.
-- [ ] Windows sandbox and process isolation are verified before any general release.
+- [ ] Windows sandbox and process isolation are verified before general release.
