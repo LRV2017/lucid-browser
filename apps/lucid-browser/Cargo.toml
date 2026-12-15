@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-eframe = { version = "0.37.0", default-features = true }
+eframe = { version = "0.38.0", default-features = true }
+egui_webview = { version = "0.2.0", features = ["cef", "cef-download"] }
 image = { version = "0.25.8", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 lucid-engine = { path = "../../crates/lucid-engine" }
 lucid-script = { path = "../../crates/lucid-script" }
