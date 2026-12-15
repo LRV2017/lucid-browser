@@ -8,7 +8,7 @@ Lucid is a Windows desktop browser with its own tabbed interface, workspaces, Ca
 - **Website engine:** Chromium through CEF and `egui_webview`. Web pages use Chromium's Blink renderer, V8 JavaScript engine, networking, cookies, web storage, and supported browser APIs instead of the prototype page renderer.
 - **Lucid Engine:** `crates/lucid-engine`. A separate experimental HTML/CSS/DOM/layout prototype, retained for the local `lucid://demo` page and standards-engineering experiments.
 - **Lucid Script:** `crates/lucid-script`. A restricted JavaScript-like interpreter prototype. It is not used to execute scripts on normal websites.
-- **Browser services:** local Lucid profile data, initial filter-list ad/tracker blocking, download UI, performance monitoring, and navigation protection.
+- **Browser services:** local Lucid profile data, download UI, performance monitoring, and main-frame navigation protection. The existing filter-list blocker is not yet connected to CEF's subresource request pipeline, so page-wide ad/tracker filtering is not active for Chromium-rendered sites.
 
 The Chromium profile (including cookies, localStorage and HTTP cache) is stored under `%APPDATA%/Lucid/ChromiumProfile`. CEF is installed into its per-user cache when first needed; the first visit to a website may show a CEF installation control and require a separate download.
 
