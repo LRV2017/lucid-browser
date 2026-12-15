@@ -928,8 +928,8 @@ impl LucidApp {
                                 // the reload button can retry the same renderer instance.
                                 self.status = message;
                             }
-                            egui_webview::WebViewEvent::Crashed { error } => {
-                                let message = format!("Chromium renderer crashed: {error:?}");
+                            egui_webview::WebViewEvent::Crashed { reason } => {
+                                let message = format!("Chromium renderer crashed: {reason}");
                                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
                                     tab.loading = false;
                                 }
