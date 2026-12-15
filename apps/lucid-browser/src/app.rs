@@ -119,6 +119,7 @@ struct DownloadItem {
 }
 
 struct LucidApp {
+    webviews: Option<egui_webview::WebViews>,
     theme: Theme,
     tabs: Vec<Tab>,
     active_tab: usize,
@@ -178,6 +179,7 @@ impl Default for LucidApp {
         let address = tabs.first().map(|tab| tab.url.clone()).unwrap_or_else(|| "lucid://home".into());
 
         Self {
+            webviews: None,
             theme, tabs, active_tab: 0, next_tab_id: 100, next_request_generation: 1,
             address, address_focus_requested: false, tx, rx,
             image_textures: BTreeMap::new(),
@@ -197,8 +199,10 @@ impl Default for LucidApp {
 }
 
 impl LucidApp {
-    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        Self::default()
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut app = Self::default();
+        app.webviews = Some(egui_webview::WebViews::new(&cc.egui_ctx, cc.embedded_views()));
+        app
     }
 
     fn active(&self) -> &Tab { &self.tabs[self.active_tab] }
@@ -377,10 +381,16 @@ impl LucidApp {
             return;
         }
 
-        // All HTTP(S) pages use Lucid's own network, parser, style, layout and paint
-        // pipeline. No embedded browser engine is started for any destination.
+        // Real websites are loaded by Chromium (CEF). The existing Lucid Engine
+        // remains available for the local demonstration page while its standards
+        // coverage continues to evolve.
+        if is_web_url(&url) {
+            self.status = "Loading with Chromium…".into();
+            ctx.request_repaint();
+            return;
+        }
 
-        self.status = "Loading through Lucid Engine…".into();
+        self.status = "Loading Lucid demo…".into();
         let sender = self.tx.clone();
         let repaint = ctx.clone();
         let protection_enabled = self.profile.navigation_protection;
@@ -625,23 +635,38 @@ impl LucidApp {
                         ).on_hover_text(tip)
                     };
 
-                    let can_back = self.active().history_index > 0;
+                    let active_url = self.active().url.clone();
+                    let active_id = self.active().id;
+                    let chromium_page = is_chromium_document(&active_url);
+                    let can_back = chromium_page || self.active().history_index > 0;
                     if icon_button(ui, "‹", can_back, "Back").clicked() {
-                        let tab = self.active_mut();
-                        tab.history_index = tab.history_index.saturating_sub(1);
-                        let target = tab.history[tab.history_index].clone();
-                        self.navigate(&target, ctx.clone(), false);
+                        if chromium_page {
+                            egui_webview::WebView::back(&ctx, webview_id(active_id));
+                        } else {
+                            let tab = self.active_mut();
+                            tab.history_index = tab.history_index.saturating_sub(1);
+                            let target = tab.history[tab.history_index].clone();
+                            self.navigate(&target, ctx.clone(), false);
+                        }
                     }
-                    let can_forward = self.active().history_index + 1 < self.active().history.len();
+                    let can_forward = chromium_page || self.active().history_index + 1 < self.active().history.len();
                     if icon_button(ui, "›", can_forward, "Forward").clicked() {
-                        let tab = self.active_mut();
-                        tab.history_index = (tab.history_index + 1).min(tab.history.len() - 1);
-                        let target = tab.history[tab.history_index].clone();
-                        self.navigate(&target, ctx.clone(), false);
+                        if chromium_page {
+                            egui_webview::WebView::forward(&ctx, webview_id(active_id));
+                        } else {
+                            let tab = self.active_mut();
+                            tab.history_index = (tab.history_index + 1).min(tab.history.len() - 1);
+                            let target = tab.history[tab.history_index].clone();
+                            self.navigate(&target, ctx.clone(), false);
+                        }
                     }
                     if icon_button(ui, "↻", true, "Reload").clicked() {
-                        let target = self.active().url.clone();
-                        self.navigate(&target, ctx.clone(), false);
+                        if chromium_page {
+                            egui_webview::WebView::reload(&ctx, webview_id(active_id));
+                        } else {
+                            let target = self.active().url.clone();
+                            self.navigate(&target, ctx.clone(), false);
+                        }
                     }
                     if icon_button(ui, "⌂", true, "Home").clicked() {
                         self.navigate("lucid://home", ctx.clone(), true);
@@ -799,6 +824,128 @@ impl LucidApp {
     }
 
     fn draw_page(&mut self, ui: &mut egui::Ui, palette: Palette) {
+        if is_chromium_document(&self.active().url) {
+            let tab_id = self.active().id;
+            let current_url = self.active().url.clone();
+            let view_id = webview_id(tab_id);
+            match egui_webview::Url::parse(&current_url) {
+                Ok(parsed_url) => {
+                    let response = egui_webview::WebView::new(view_id)
+                        .url(&parsed_url)
+                        .error_page_on_failure(true)
+                        .show(ui);
+
+                    for event in response.events {
+                        match event {
+                            egui_webview::WebViewEvent::Loading { url } => {
+                                let next_url = url.to_string();
+                                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                                    if tab.url != next_url {
+                                        // Mirror Chromium's visible navigation in Lucid's
+                                        // address bar and session history. Back/forward
+                                        // movements reuse the existing entry where possible.
+                                        let previous = tab.history_index.saturating_sub(1);
+                                        let next = tab.history_index.saturating_add(1);
+                                        if tab.history.get(previous) == Some(&next_url) && tab.history_index > 0 {
+                                            tab.history_index = previous;
+                                        } else if tab.history.get(next) == Some(&next_url) {
+                                            tab.history_index = next;
+                                        } else {
+                                            tab.history.truncate(tab.history_index.saturating_add(1));
+                                            tab.history.push(next_url.clone());
+                                            tab.history_index = tab.history.len().saturating_sub(1);
+                                        }
+                                        tab.url = next_url.clone();
+                                    }
+                                    tab.loading = true;
+                                    tab.error = None;
+                                }
+                                self.address = next_url;
+                                self.status = "Loading with Chromium…".into();
+                            }
+                            egui_webview::WebViewEvent::Loaded { url } => {
+                                let loaded_url = url.to_string();
+                                let fallback_title = egui_webview::Url::parse(&loaded_url)
+                                    .ok()
+                                    .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                                    .unwrap_or_else(|| loaded_url.clone());
+                                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                                    tab.url = loaded_url.clone();
+                                    tab.title = fallback_title.clone();
+                                    tab.loading = false;
+                                    tab.error = None;
+                                }
+                                self.profile.add_history(fallback_title, loaded_url.clone());
+                                self.address = loaded_url;
+                                self.status = "Ready · Chromium".into();
+                                // The small IPC bridge is used only to read the page title.
+                                // It does not expose native filesystem, process or network APIs.
+                                egui_webview::WebView::evaluate_script(
+                                    ui.ctx(),
+                                    view_id,
+                                    "window.ipc.postMessage('lucid-title:' + document.title)",
+                                );
+                            }
+                            egui_webview::WebViewEvent::LoadFailed { url: _, error } => {
+                                let message = format!("Chromium could not load this page: {error:?}");
+                                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                                    tab.loading = false;
+                                    tab.error = Some(message.clone());
+                                }
+                                self.status = message;
+                            }
+                            egui_webview::WebViewEvent::Crashed { error } => {
+                                let message = format!("Chromium renderer crashed: {error:?}");
+                                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                                    tab.loading = false;
+                                    tab.error = Some(message.clone());
+                                }
+                                self.status = message;
+                            }
+                            egui_webview::WebViewEvent::NewWindowRequested { url, user_gesture } => {
+                                let target = url.to_string();
+                                // Do not spawn unsolicited pop-ups. A user-initiated
+                                // target=_blank/window.open becomes a normal Lucid tab.
+                                if user_gesture && is_web_url(&target) {
+                                    self.new_tab();
+                                    self.navigate(&target, ui.ctx().clone(), true);
+                                }
+                            }
+                            egui_webview::WebViewEvent::Message(message) => {
+                                if let Some(title) = message.strip_prefix("lucid-title:") {
+                                    let clean_title: String = title
+                                        .chars()
+                                        .filter(|character| !character.is_control())
+                                        .take(160)
+                                        .collect();
+                                    if !clean_title.trim().is_empty() {
+                                        let page_url = self.tabs.iter()
+                                            .find(|tab| tab.id == tab_id)
+                                            .map(|tab| tab.url.clone())
+                                            .unwrap_or_default();
+                                        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                                            tab.title = clean_title.clone();
+                                        }
+                                        if !page_url.is_empty() {
+                                            self.profile.add_history(clean_title, page_url);
+                                        }
+                                    }
+                                }
+                            }
+                            egui_webview::WebViewEvent::CommandFailed { error, .. } => {
+                                self.status = format!("Chromium command failed: {error:?}");
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Err(error) => {
+                    ui.colored_label(Color32::LIGHT_RED, format!("Invalid Chromium URL: {error}"));
+                }
+            }
+            return;
+        }
+
         if let Some(error) = self.active().error.clone() {
             ui.vertical_centered(|ui| {
                 ui.add_space(80.0);
@@ -1133,6 +1280,12 @@ impl LucidApp {
 }
 
 impl eframe::App for LucidApp {
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if let Some(webviews) = self.webviews.as_mut() {
+            webviews.update(ctx, output);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "windows")]
         self.poll_loads(ui.ctx().clone());
@@ -1155,6 +1308,21 @@ impl eframe::App for LucidApp {
             _ => if self.theme == Theme::Calm { Color32::from_rgb(183, 153, 236) } else { Color32::from_rgb(255, 65, 119) },
         };
         let ctx = ui.ctx().clone();
+        let active_id = self.active().id;
+        let content_panel_open = self.show_settings
+            || self.show_gx_control
+            || self.show_history
+            || self.show_mods
+            || self.show_corner
+            || self.show_downloads
+            || self.show_library;
+        for tab in &self.tabs {
+            let should_keep = is_chromium_document(&tab.url)
+                && (tab.id != active_id || content_panel_open);
+            if should_keep {
+                let _ = egui_webview::WebView::keep_alive(&ctx, webview_id(tab.id));
+            }
+        }
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = palette.background;
         visuals.window_fill = palette.surface;
@@ -1207,7 +1375,10 @@ impl eframe::App for LucidApp {
                     else if self.show_corner { self.draw_gx_corner(ui, palette, ctx.clone()); }
                     else if self.show_downloads { self.draw_downloads(ui, palette); }
                     else if self.show_library { self.draw_library(ui, palette, ctx.clone()); }
-                    else if self.active().page.is_some() || self.active().error.is_some() || self.active().loading {
+                    else if self.active().page.is_some()
+                        || self.active().error.is_some()
+                        || self.active().loading
+                        || is_chromium_document(&self.active().url) {
                         Frame::new().fill(Color32::WHITE).inner_margin(Margin::same(18)).corner_radius(10)
                             .show(ui, |ui| self.draw_page(ui, palette));
                     } else {
@@ -1240,6 +1411,19 @@ impl eframe::App for LucidApp {
 fn is_web_url(url: &str) -> bool {
     url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
         || url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+}
+
+fn is_chromium_document(url: &str) -> bool {
+    is_web_url(url)
+        || url.starts_with("about:")
+        || url.starts_with("data:")
+        || url.starts_with("blob:")
+        || url.starts_with("chrome:")
+        || url.starts_with("chrome-error:")
+}
+
+fn webview_id(tab_id: u64) -> egui::Id {
+    egui::Id::new(("lucid-chromium-tab", tab_id))
 }
 
 fn count_text_matches(nodes: &[Node], query: &str) -> usize {
