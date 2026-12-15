@@ -24,7 +24,7 @@ This is an experimental engineering build, not a safe daily-driver browser. Do n
 
 ## Current limitations
 
-The integration provides the Chromium web platform for ordinary website content, but it does not yet provide the complete Chrome browser product. The following still require Lucid work:
+The existing adblock-rust service is not yet attached to CEF's resource-request interception hooks. Lucid checks its existing navigation blocklist and filter rules before address-bar navigations, but it does not yet filter all scripts, images, frames and other subresources requested by Chromium. Do not treat the legacy filter-list UI as a complete blocker on Chromium pages.\n\nThe integration provides the Chromium web platform for ordinary website content, but it does not yet provide the complete Chrome browser product. The following still require Lucid work:
 
 - Extension installation, permissions and Chrome extension API compatibility.
 - Browser-integrated download events and download protection.
