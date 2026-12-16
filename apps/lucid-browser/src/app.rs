@@ -1366,9 +1366,12 @@ impl eframe::App for LucidApp {
             }
         }
         self.sync_servo_state();
+        let selected_servo_tab = self.tabs.get(self.active_tab)
+            .filter(|tab| is_web_url(&tab.url))
+            .map(|tab| tab.id);
         if let Some(host) = self.servo_host.as_mut() {
-            if is_web_url(&self.active().url) && host.contains_tab(self.active().id) {
-                host.activate(self.active().id);
+            if let Some(tab_id) = selected_servo_tab.filter(|id| host.contains_tab(*id)) {
+                host.activate(tab_id);
             } else {
                 host.deactivate();
             }
