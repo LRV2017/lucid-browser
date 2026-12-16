@@ -12,7 +12,7 @@ mod protection;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2};
 use downloads::{DownloadUpdate, run_download};
 use performance::{PerformanceMonitor, format_bytes};
-use persistence::{BrowserProfile, SavedTab};
+use persistence::BrowserProfile;
 use std::time::Instant;
 use std::collections::BTreeMap;
 use lucid_engine::{Document, Node, PaintOp, Stylesheet, collect_styles, document_title, layout_document, parse_html, parse_stylesheet};
@@ -231,15 +231,10 @@ impl LucidApp {
         self.profile.theme = if self.theme == Theme::Calm { "calm" } else { "cyberpunk" }.into();
         self.profile.active_workspace = self.active_workspace.clone();
         self.profile.bookmarks_bar = self.bookmarks_bar;
-        self.profile.session_tabs = self.tabs.iter().map(|tab| SavedTab {
-            title: tab.title.clone(),
-            url: tab.url.clone(),
-            workspace: tab.workspace.clone(),
-            pinned: tab.pinned,
-            history: tab.history.clone(),
-            history_index: tab.history_index,
-        }).collect();
-        self.profile.session_tabs.truncate(30);
+        // Do not persist open URLs or tab navigation stacks. Back/Forward remain in RAM
+        // for the current tab only and disappear when the tab or browser is closed.
+        self.profile.history.clear();
+        self.profile.session_tabs.clear();
         let _ = self.profile.save();
         self.last_persist = Instant::now();
     }
@@ -421,7 +416,6 @@ impl LucidApp {
                         self.image_textures.insert((tab_id, source.clone()), texture);
                     }
                     tab.page = Some(page.clone());
-                    self.profile.add_history(page.title.clone(), page.url.clone());
                     if is_active_tab {
                         self.address = page.url.clone();
                         self.status = format!("Rendered by Lucid Engine · {} image(s)", page.images.len());
@@ -943,22 +937,13 @@ impl LucidApp {
         if let Some(url) = open_url { self.navigate(&url, ctx, true); }
     }
 
-    fn draw_history(&mut self, ui: &mut egui::Ui, palette: Palette, ctx: egui::Context) {
+    fn draw_history(&mut self, ui: &mut egui::Ui, palette: Palette, _ctx: egui::Context) {
         ui.label(RichText::new("Browsing History").size(24.0).strong().color(palette.text));
-        ui.label(RichText::new("Your recent visits, stored locally.").color(palette.muted));
-        ui.add_space(12.0);
-        let mut open_url = None;
-        for entry in self.profile.history.iter().rev().take(100) {
-            ui.horizontal(|ui| {
-                if ui.button(RichText::new(&entry.title).color(palette.text)).clicked() { open_url = Some(entry.url.clone()); }
-                ui.label(RichText::new(&entry.url).size(10.0).color(palette.muted));
-            });
-            ui.separator();
-        }
-        if self.profile.history.is_empty() {
-            ui.label(RichText::new("Your visited pages will appear here.").color(palette.muted));
-        }
-        if let Some(url) = open_url { self.navigate(&url, ctx, true); }
+        ui.label(RichText::new("History is disabled in Lucid.").strong().color(palette.good));
+        ui.add_space(8.0);
+        ui.label(RichText::new(
+            "Lucid does not save visited pages, search queries, or open tabs to your profile. Back and Forward work only in the current session; their in-memory tab stack is discarded when the tab or browser closes."
+        ).color(palette.muted));
     }
 
     fn draw_control_center(&mut self, ui: &mut egui::Ui, palette: Palette) {
@@ -1090,6 +1075,10 @@ impl LucidApp {
         ui.label(RichText::new("Settings").size(25.0).strong().color(palette.text));
         ui.label(RichText::new("Lucid's interface, privacy and startup preferences").color(palette.muted));
         ui.add_space(18.0);
+        ui.label(RichText::new("PRIVACY BY DEFAULT").size(10.0).strong().color(palette.muted));
+        ui.label(RichText::new("No Lucid analytics or telemetry. Browsing history, search queries, and open-tab URLs are not saved to your profile.").color(palette.good));
+        ui.label(RichText::new("Search providers and websites still receive the requests needed to load results and pages, including your network address. Tracker blocking reduces known tracking requests but cannot make browsing anonymous.").size(11.0).color(palette.muted));
+        ui.add_space(18.0);
         ui.label(RichText::new("APPEARANCE").size(10.0).strong().color(palette.muted));
         ui.horizontal(|ui| {
             if ui.selectable_label(self.theme == Theme::Calm, "Lucid Calm").clicked() { self.theme = Theme::Calm; }
@@ -1119,6 +1108,11 @@ impl LucidApp {
         };
         ui.label(RichText::new(filter_status).size(11.0).color(palette.muted));
         ui.label(RichText::new("Includes EasyList, EasyPrivacy and uBlock Origin network lists. Cosmetic hiding and scriptlet injection are not implemented yet.")
+            .size(11.0).color(palette.muted));
+        if ui.button("Update filter lists manually").clicked() {
+            self.adblocker.refresh_filter_lists();
+        }
+        ui.label(RichText::new("Filter-list updates are manual. Lucid does not contact filter-list hosts in the background on startup; clicking Update sends a request to those hosts, which can see your network address.")
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
