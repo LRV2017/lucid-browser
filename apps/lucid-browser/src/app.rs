@@ -1112,7 +1112,7 @@ impl LucidApp {
         } else {
             let count = self.adblocker.active_filter_list_count();
             if count == 0 {
-                "Online filter lists unavailable; built-in fallback rules are active.".to_owned()
+                "No remote filter lists downloaded yet; built-in rules are active.".to_owned()
             } else {
                 format!("{count} network filter lists active; refreshed at launch.")
             }
