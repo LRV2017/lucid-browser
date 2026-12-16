@@ -1183,7 +1183,7 @@ impl LucidApp {
                     Color32::WHITE,
                 );
             } else {
-                ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+                ui.painter().rect_filled(rect, CornerRadius::same(0), Color32::WHITE);
                 ui.painter().text(
                     rect.center(),
                     Align2::CENTER_CENTER,
