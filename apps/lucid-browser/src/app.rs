@@ -8,6 +8,10 @@ mod performance;
 mod persistence;
 #[path = "protection.rs"]
 mod protection;
+#[path = "servo_engine.rs"]
+mod servo_engine;
+
+use servo_engine::ServoHost;
 
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2};
 use downloads::{DownloadUpdate, run_download};
@@ -147,6 +151,8 @@ struct LucidApp {
     bookmarks_bar: bool,
     profile: BrowserProfile,
     adblocker: adblock::AdBlockService,
+    servo_host: Option<ServoHost>,
+    servo_content_focused: bool,
     performance: PerformanceMonitor,
     session_restore_started: bool,
     last_persist: Instant,
@@ -189,6 +195,8 @@ impl Default for LucidApp {
             active_workspace, workspace_name_input: String::new(),
             bookmarks_bar: profile.bookmarks_bar, profile,
             adblocker: adblock::AdBlockService::new(),
+            servo_host: None,
+            servo_content_focused: false,
             performance: PerformanceMonitor::new(),
             session_restore_started: false, last_persist: Instant::now() - Duration::from_secs(5),
             download_input: String::new(), download_tx, download_rx, downloads: Vec::new(), next_download_id: 1,
@@ -305,6 +313,9 @@ impl LucidApp {
         let previously_active_id = self.tabs.get(self.active_tab).map(|tab| tab.id);
         let closed_tab = self.tabs.remove(index);
         self.image_textures.retain(|(tab_id, _), _| *tab_id != closed_tab.id);
+        if let Some(host) = self.servo_host.as_mut() {
+            host.close_tab(closed_tab.id);
+        }
 
 
         if previously_active_id != Some(closed_tab.id) {
@@ -367,15 +378,57 @@ impl LucidApp {
         self.close_panels();
 
         if url == "lucid://home" {
+            self.servo_content_focused = false;
             self.status = "Ready".into();
             ctx.request_repaint();
             return;
         }
 
-        // All HTTP(S) pages use Lucid's own network, parser, style, layout and paint
-        // pipeline. No embedded browser engine is started for any destination.
+        // HTTP(S) documents use Servo for standards-based HTML, CSS, JavaScript,
+        // layout and painting. Lucid retains the browser chrome and intercepts
+        // Servo resource requests for ad/tracker filtering.
+        if is_web_url(&url) {
+            self.servo_content_focused = false;
+            if self.profile.navigation_protection && protection::is_blocked_navigation(&url) {
+                let tab = self.active_mut();
+                tab.loading = false;
+                tab.error = Some("Blocked by Lucid Protect: destination matches the built-in navigation blocklist.".into());
+                self.status = "Blocked by Lucid Protect".into();
+                ctx.request_repaint();
+                return;
+            }
 
-        self.status = "Loading through Lucid Engine…".into();
+            if self.servo_host.is_none() {
+                self.servo_host = Some(ServoHost::new(ctx.clone()));
+            }
+            let result = self.servo_host.as_mut().expect("Servo host was created").navigate(
+                tab_id,
+                &url,
+                ctx.clone(),
+                self.adblocker.clone(),
+                [1280, 760],
+            );
+            match result {
+                Ok(()) => {
+                    if let Some(host) = self.servo_host.as_ref() {
+                        host.spin_event_loop();
+                    }
+                    self.status = "Rendering with Servo".into();
+                }
+                Err(message) => {
+                    let tab = self.active_mut();
+                    tab.loading = false;
+                    tab.error = Some(message);
+                    self.status = "Servo could not create the page renderer".into();
+                }
+            }
+            ctx.request_repaint();
+            return;
+        }
+
+        // Lucid's built-in pages (for example lucid://demo) still use the small
+        // native prototype renderer. Network websites are never sent to that path.
+        self.status = "Loading Lucid internal page…".into();
         let sender = self.tx.clone();
         let repaint = ctx.clone();
         let protection_enabled = self.profile.navigation_protection;
@@ -429,6 +482,40 @@ impl LucidApp {
                     self.status = "Page could not be loaded".into();
                 }
             }
+        }
+    }
+
+    fn sync_servo_state(&mut self) {
+        let updates = self.servo_host.as_ref().map(|host| {
+            self.tabs.iter().filter_map(|tab| {
+                host.info(tab.id).map(|info| (tab.id, info))
+            }).collect::<Vec<_>>()
+        }).unwrap_or_default();
+
+        for (tab_id, info) in updates {
+            let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else { continue };
+            tab.loading = info.loading;
+            if !info.loading {
+                if let Some(url) = info.url.filter(|url| is_web_url(url)) {
+                    if tab.url != url {
+                        if tab.history.last() != Some(&url) {
+                            if tab.history_index + 1 < tab.history.len() {
+                                tab.history.truncate(tab.history_index + 1);
+                            }
+                            tab.history.push(url.clone());
+                        }
+                        tab.history_index = tab.history.len().saturating_sub(1);
+                        tab.url = url;
+                    }
+                }
+                if let Some(title) = info.title.filter(|title| !title.trim().is_empty()) {
+                    tab.title = title;
+                }
+            }
+        }
+
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            self.address = tab.url.clone();
         }
     }
 
@@ -1071,6 +1158,124 @@ impl LucidApp {
         }
     }
 
+    fn draw_servo_page(&mut self, ui: &mut egui::Ui, palette: Palette) {
+        let tab_id = self.active().id;
+        let available = ui.available_size_before_wrap();
+        let size = Vec2::new(available.x.max(320.0), available.y.max(240.0));
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let pixels_per_point = ui.pixels_per_point();
+        let physical_width = (rect.width() * pixels_per_point).round().max(1.0) as u32;
+        let physical_height = (rect.height() * pixels_per_point).round().max(1.0) as u32;
+
+        if response.clicked() {
+            self.servo_content_focused = true;
+        }
+
+        if let Some(host) = self.servo_host.as_mut() {
+            host.activate(tab_id);
+            host.resize(tab_id, physical_width, physical_height);
+
+            if let Some(texture) = host.texture(tab_id) {
+                ui.painter().image(
+                    texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Loading page with Servo…",
+                    FontId::proportional(15.0),
+                    Color32::from_rgb(100, 100, 108),
+                );
+            }
+        }
+
+        // Forward native pointer and keyboard input into the actual Servo WebView.
+        // Only the focused page receives text; address-bar typing stays in Lucid.
+        let events = ui.input(|input| input.events.clone());
+        let mut pointer_inside = false;
+        if let Some(host) = self.servo_host.as_ref() {
+            for event in events {
+                match event {
+                    egui::Event::PointerMoved(position) => {
+                        if rect.contains(position) {
+                            pointer_inside = true;
+                            host.send_mouse_move(
+                                tab_id,
+                                (position.x - rect.min.x) * pixels_per_point,
+                                (position.y - rect.min.y) * pixels_per_point,
+                            );
+                        }
+                    }
+                    egui::Event::PointerButton { pos, button, pressed, .. } => {
+                        if rect.contains(pos) {
+                            pointer_inside = true;
+                            let servo_button = match button {
+                                egui::PointerButton::Primary => Some(servo::MouseButton::Primary),
+                                egui::PointerButton::Secondary => Some(servo::MouseButton::Secondary),
+                                egui::PointerButton::Middle => Some(servo::MouseButton::Auxiliary),
+                                _ => None,
+                            };
+                            if let Some(servo_button) = servo_button {
+                                host.send_mouse_button(
+                                    tab_id,
+                                    (pos.x - rect.min.x) * pixels_per_point,
+                                    (pos.y - rect.min.y) * pixels_per_point,
+                                    if pressed { servo::MouseButtonAction::Down } else { servo::MouseButtonAction::Up },
+                                    servo_button,
+                                );
+                            }
+                        } else if pressed {
+                            self.servo_content_focused = false;
+                        }
+                    }
+                    egui::Event::Text(text) if self.servo_content_focused => {
+                        host.send_text(tab_id, &text);
+                    }
+                    egui::Event::Key { key, pressed, modifiers, .. } if self.servo_content_focused => {
+                        // Keep Lucid's global shortcuts in the browser shell.
+                        let browser_shortcut = modifiers.ctrl
+                            && matches!(key, egui::Key::L | egui::Key::T | egui::Key::W | egui::Key::K | egui::Key::F);
+                        if !browser_shortcut {
+                            if let Some(named) = map_servo_named_key(key) {
+                                host.send_named_key(tab_id, named, pressed);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(pointer) = ui.input(|input| input.pointer.hover_pos()) {
+                if rect.contains(pointer) {
+                    pointer_inside = true;
+                }
+            }
+            if pointer_inside {
+                let delta = ui.input(|input| input.raw_scroll_delta);
+                if delta.length_sq() > 0.0 {
+                    let pointer = ui.input(|input| input.pointer.hover_pos()).unwrap_or(rect.center());
+                    host.send_wheel(
+                        tab_id,
+                        (pointer.x - rect.min.x) * pixels_per_point,
+                        (pointer.y - rect.min.y) * pixels_per_point,
+                        -(delta.x * pixels_per_point) as f64,
+                        -(delta.y * pixels_per_point) as f64,
+                    );
+                }
+            }
+            host.spin_event_loop();
+        }
+
+        if !self.servo_content_focused && response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+        }
+    }
+
     fn draw_settings(&mut self, ui: &mut egui::Ui, palette: Palette) {
         ui.label(RichText::new("Settings").size(25.0).strong().color(palette.text));
         ui.label(RichText::new("Lucid's interface, privacy and startup preferences").color(palette.muted));
@@ -1130,6 +1335,14 @@ impl eframe::App for LucidApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "windows")]
         self.poll_loads(ui.ctx().clone());
+        if let Some(host) = self.servo_host.as_mut() {
+            host.spin_event_loop();
+            host.poll_frames(ui.ctx());
+            if host.is_animating() {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+            }
+        }
+        self.sync_servo_state();
         self.poll_downloads();
         if !self.session_restore_started {
             self.session_restore_started = true;
@@ -1201,6 +1414,11 @@ impl eframe::App for LucidApp {
                     else if self.show_corner { self.draw_gx_corner(ui, palette, ctx.clone()); }
                     else if self.show_downloads { self.draw_downloads(ui, palette); }
                     else if self.show_library { self.draw_library(ui, palette, ctx.clone()); }
+                    else if is_web_url(&self.active().url)
+                        && self.servo_host.as_ref().is_some_and(|host| host.contains_tab(self.active().id)) {
+                        Frame::new().fill(Color32::WHITE).inner_margin(Margin::ZERO).corner_radius(0)
+                            .show(ui, |ui| self.draw_servo_page(ui, palette));
+                    }
                     else if self.active().page.is_some() || self.active().error.is_some() || self.active().loading {
                         Frame::new().fill(Color32::WHITE).inner_margin(Margin::same(18)).corner_radius(10)
                             .show(ui, |ui| self.draw_page(ui, palette));
@@ -1209,7 +1427,10 @@ impl eframe::App for LucidApp {
                     }
                 });
         });
-        if ctx.input(|i| i.key_pressed(egui::Key::L) && i.modifiers.ctrl) { self.address_focus_requested = true; }
+        if ctx.input(|i| i.key_pressed(egui::Key::L) && i.modifiers.ctrl) {
+            self.address_focus_requested = true;
+            self.servo_content_focused = false;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::K) && i.modifiers.ctrl) { self.show_command_palette = true; }
         if ctx.input(|i| i.key_pressed(egui::Key::F) && i.modifiers.ctrl) && (self.active().page.is_some() || is_web_url(&self.active().url)) { self.show_find = true; self.find_focus = true; }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.show_find { self.show_find = false; self.find_query.clear(); }
@@ -1228,6 +1449,26 @@ impl eframe::App for LucidApp {
                 }
             });
         }
+    }
+}
+
+fn map_servo_named_key(key: egui::Key) -> Option<servo::NamedKey> {
+    use servo::NamedKey;
+    match key {
+        egui::Key::Enter => Some(NamedKey::Enter),
+        egui::Key::Tab => Some(NamedKey::Tab),
+        egui::Key::Backspace => Some(NamedKey::Backspace),
+        egui::Key::Delete => Some(NamedKey::Delete),
+        egui::Key::Escape => Some(NamedKey::Escape),
+        egui::Key::ArrowDown => Some(NamedKey::ArrowDown),
+        egui::Key::ArrowUp => Some(NamedKey::ArrowUp),
+        egui::Key::ArrowLeft => Some(NamedKey::ArrowLeft),
+        egui::Key::ArrowRight => Some(NamedKey::ArrowRight),
+        egui::Key::Home => Some(NamedKey::Home),
+        egui::Key::End => Some(NamedKey::End),
+        egui::Key::PageUp => Some(NamedKey::PageUp),
+        egui::Key::PageDown => Some(NamedKey::PageDown),
+        _ => None,
     }
 }
 
