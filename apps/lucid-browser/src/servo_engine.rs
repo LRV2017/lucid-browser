@@ -169,6 +169,8 @@ pub struct ServoTabInfo {
     pub url: Option<String>,
     pub title: Option<String>,
     pub loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
 }
 
 pub struct ServoHost {
@@ -307,6 +309,8 @@ impl ServoHost {
             url: view.webview.url().map(|url| url.to_string()),
             title: view.webview.page_title(),
             loading,
+            can_go_back: view.webview.can_go_back(),
+            can_go_forward: view.webview.can_go_forward(),
         })
     }
 
@@ -356,6 +360,20 @@ impl ServoHost {
 
     pub fn is_animating(&self) -> bool {
         self.animating.load(Ordering::Acquire)
+    }
+
+    pub fn can_go_back(&self, tab_id: u64) -> bool {
+        self.views.get(&tab_id).is_some_and(|view| view.webview.can_go_back())
+    }
+
+    pub fn can_go_forward(&self, tab_id: u64) -> bool {
+        self.views.get(&tab_id).is_some_and(|view| view.webview.can_go_forward())
+    }
+
+    pub fn reload(&self, tab_id: u64) -> bool {
+        let Some(view) = self.views.get(&tab_id) else { return false };
+        view.webview.reload();
+        true
     }
 
     pub fn go_back(&self, tab_id: u64) -> bool {
