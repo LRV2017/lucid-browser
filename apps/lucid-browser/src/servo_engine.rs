@@ -243,8 +243,10 @@ impl ServoHost {
             adblocker,
         });
 
+        let scale_factor = euclid::Scale::new(context.pixels_per_point());
         let webview = WebViewBuilder::new(&self.servo, rendering_context)
             .url(url)
+            .hidpi_scale_factor(scale_factor)
             .delegate(delegate)
             .build();
         webview.show();
