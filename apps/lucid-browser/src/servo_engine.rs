@@ -169,8 +169,6 @@ pub struct ServoTabInfo {
     pub url: Option<String>,
     pub title: Option<String>,
     pub loading: bool,
-    pub can_go_back: bool,
-    pub can_go_forward: bool,
 }
 
 pub struct ServoHost {
@@ -309,8 +307,6 @@ impl ServoHost {
             url: view.webview.url().map(|url| url.to_string()),
             title: view.webview.page_title(),
             loading,
-            can_go_back: view.webview.can_go_back(),
-            can_go_forward: view.webview.can_go_forward(),
         })
     }
 
