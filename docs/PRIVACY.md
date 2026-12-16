@@ -1,6 +1,6 @@
 # Lucid Privacy Policy and Engineering Requirements
 
-This document describes Lucid's local data behavior and the privacy requirements for future rendering-engine integration. It is an engineering policy, not a claim that all website tracking can be prevented.
+This document describes Lucid's local data behavior and the privacy requirements for its Servo embedder. It is an engineering policy, not a claim that all website tracking can be prevented.
 
 ## Local data: defaults
 
@@ -25,20 +25,16 @@ Lucid's tracker blocker reduces requests matching its active filter rules. It is
 
 The default startup path is offline with respect to filter-list hosts: it loads cached lists if available and otherwise uses built-in fallback rules. When the user explicitly requests an update, Lucid contacts the configured list hosts directly. Those hosts can see the user's network address and the time of the update, but the update request does not include the URLs or search terms visited in Lucid.
 
-## Requirements for Servo integration
+## Servo privacy configuration currently wired
 
-Integrating Servo must not weaken these defaults. Before shipping the Servo-backed renderer:
+- Servo is initialized with `Opts::temporary_storage = true`, so its disk-backed site data is intended to be temporary across restarts.
+- Servo's HTTP disk cache path is left empty. The embedder does not ask Servo to persist an HTTP disk cache.
+- Geolocation and WebRTC preferences are explicitly disabled in the current embedder configuration.
+- Servo HTTP(S) resource requests pass through Lucid's existing ad/tracker filter service.
+- Remote filter-list refresh remains user-initiated; creating the Servo renderer does not start filter-list download traffic.
+- Lucid's own history, search-query and open-tab URL fields remain excluded from profile serialization.
 
-1. Keep all telemetry, analytics, automatic crash uploads and usage reporting disabled; do not add a remote telemetry SDK.
-2. Keep history, search terms, open-tab URLs and session restoration disabled by default. Any future opt-in must be explicit and describe exactly what gets stored.
-3. Do not create search suggestions from past queries. Do not persist omnibox contents as history.
-4. Block known third-party tracking requests by default and support user-visible, auditable filter-list status.
-5. Partition cookies and site storage by top-level site so one site cannot reuse another site's third-party state.
-6. Provide a clear-on-exit site-data policy with privacy-preserving defaults. Do not silently preserve cross-site identifiers.
-7. Keep filter-list refresh user-initiated unless a future opt-in clearly explains that remote list hosts receive network metadata.
-8. Keep permissions, storage, downloads and any future diagnostics local unless the user explicitly initiates an action that requires network access.
-
-These requirements need automated tests and review against the actual Servo embedding configuration. A privacy document alone does not prove runtime behavior.
+These settings are not a complete anti-tracking guarantee. Third-party cookie partitioning, storage behavior across all origins, fingerprinting resistance, permission mediation and the complete lifecycle of all Servo-managed storage still require automated verification. The software rendering/readback path is also an initial embedding architecture, not a security sandbox.
 
 ## Verification checklist
 
