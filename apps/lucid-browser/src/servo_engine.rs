@@ -261,6 +261,14 @@ impl ServoHost {
         Ok(())
     }
 
+    pub fn deactivate(&mut self) {
+        if let Some(previous_id) = self.active_tab_id.take() {
+            if let Some(previous) = self.views.get(&previous_id) {
+                previous.webview.hide();
+            }
+        }
+    }
+
     pub fn activate(&mut self, tab_id: u64) {
         if self.active_tab_id == Some(tab_id) {
             return;
