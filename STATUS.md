@@ -12,8 +12,17 @@
 - Native egui paint operations for text, rectangles and images.
 - Initial ad/tracker request filtering through the Lucid adblock-rust integration, for top-level page requests and the subresources the prototype currently fetches.
 - Original Lucid Script interpreter prototype with bounded source/token/step/nesting limits. Supported features include variables, literals, arithmetic, comparisons, boolean operators, if/else, while, console.log, String/Number/Boolean conversion and document.title.
-- Persistent profile, workspaces, bookmarks, history, session tabs, downloads, theme settings and process-level performance monitoring.
+- Persistent local preferences, workspaces, bookmarks, downloads and theme settings; process-level performance measurements remain local to the UI.
+- Browsing history, search queries and open-tab URLs are not written to the profile. The legacy history/session fields are ignored and removed during profile migration.
+- Filter-list files are read from local cache at startup. Remote filter-list downloads run only after an explicit user action.
 - Windows build packages only the Lucid executable and project notices; no CEF/Chromium runtime is bundled.
+
+## Privacy behavior implemented on the privacy-no-history branch
+
+- No analytics SDK, telemetry endpoint, usage-report upload or crash-report upload is implemented in the browser application.
+- Browsing/search history and session tab URLs are excluded from profile serialization. Existing profile files are rewritten on load to remove legacy history/session fields.
+- Back/Forward stacks remain only in process memory for the current tab and are not restored after restart.
+- Ad/tracker filter lists are cached locally; Lucid no longer contacts filter-list providers automatically at startup. Refresh is user-initiated.
 
 ## Experimental / incomplete
 
