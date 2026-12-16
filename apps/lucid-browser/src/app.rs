@@ -1343,6 +1343,13 @@ impl eframe::App for LucidApp {
             }
         }
         self.sync_servo_state();
+        if let Some(host) = self.servo_host.as_mut() {
+            if is_web_url(&self.active().url) && host.contains_tab(self.active().id) {
+                host.activate(self.active().id);
+            } else {
+                host.deactivate();
+            }
+        }
         self.poll_downloads();
         if !self.session_restore_started {
             self.session_restore_started = true;
