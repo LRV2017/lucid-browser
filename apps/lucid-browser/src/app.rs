@@ -706,23 +706,46 @@ impl LucidApp {
                         ).on_hover_text(tip)
                     };
 
-                    let can_back = self.active().history_index > 0;
+                    let active_tab_id = self.active().id;
+                    let active_is_servo = self.servo_host.as_ref()
+                        .is_some_and(|host| host.contains_tab(active_tab_id));
+                    let can_back = if active_is_servo {
+                        self.servo_host.as_ref().is_some_and(|host| host.can_go_back(active_tab_id))
+                    } else {
+                        self.active().history_index > 0
+                    };
                     if icon_button(ui, "‹", can_back, "Back").clicked() {
-                        let tab = self.active_mut();
-                        tab.history_index = tab.history_index.saturating_sub(1);
-                        let target = tab.history[tab.history_index].clone();
-                        self.navigate(&target, ctx.clone(), false);
+                        if active_is_servo {
+                            if let Some(host) = self.servo_host.as_ref() { host.go_back(active_tab_id); }
+                        } else {
+                            let tab = self.active_mut();
+                            tab.history_index = tab.history_index.saturating_sub(1);
+                            let target = tab.history[tab.history_index].clone();
+                            self.navigate(&target, ctx.clone(), false);
+                        }
                     }
-                    let can_forward = self.active().history_index + 1 < self.active().history.len();
+                    let can_forward = if active_is_servo {
+                        self.servo_host.as_ref().is_some_and(|host| host.can_go_forward(active_tab_id))
+                    } else {
+                        self.active().history_index + 1 < self.active().history.len()
+                    };
                     if icon_button(ui, "›", can_forward, "Forward").clicked() {
-                        let tab = self.active_mut();
-                        tab.history_index = (tab.history_index + 1).min(tab.history.len() - 1);
-                        let target = tab.history[tab.history_index].clone();
-                        self.navigate(&target, ctx.clone(), false);
+                        if active_is_servo {
+                            if let Some(host) = self.servo_host.as_ref() { host.go_forward(active_tab_id); }
+                        } else {
+                            let tab = self.active_mut();
+                            tab.history_index = (tab.history_index + 1).min(tab.history.len() - 1);
+                            let target = tab.history[tab.history_index].clone();
+                            self.navigate(&target, ctx.clone(), false);
+                        }
                     }
                     if icon_button(ui, "↻", true, "Reload").clicked() {
-                        let target = self.active().url.clone();
-                        self.navigate(&target, ctx.clone(), false);
+                        if active_is_servo {
+                            if let Some(host) = self.servo_host.as_ref() { host.reload(active_tab_id); }
+                        } else {
+                            let target = self.active().url.clone();
+                            self.navigate(&target, ctx.clone(), false);
+                        }
                     }
                     if icon_button(ui, "⌂", true, "Home").clicked() {
                         self.navigate("lucid://home", ctx.clone(), true);
@@ -856,7 +879,7 @@ impl LucidApp {
         ui.add_space(8.0);
         ui.columns(2, |columns| {
             tactical_card(&mut columns[0], palette, "01  //  FAVORITES", "Pinned destinations", "Your frequently accessed network locations.", "OPEN FAVORITES");
-            tactical_card(&mut columns[1], palette, "02  //  ACTIVITY LOG", "Recent activity", "Browse the destinations in your session history.", "VIEW ACTIVITY");
+            tactical_card(&mut columns[1], palette, "02  //  PRIVACY", "No saved history", "Visited pages and searches are not saved to your profile.", "HISTORY DISABLED");
         });
         ui.add_space(10.0);
         ui.columns(2, |columns| {
@@ -867,8 +890,8 @@ impl LucidApp {
             });
             Frame::new().fill(palette.surface).stroke(Stroke::new(1.0, palette.border)).corner_radius(3).inner_margin(Margin::same(13)).show(&mut columns[1], |ui| {
                 ui.label(RichText::new("04  //  ENGINE STATUS").size(9.0).monospace().color(palette.accent_alt));
-                ui.label(RichText::new("LUCID ENGINE 0.0.1").size(18.0).strong().color(palette.text));
-                ui.label(RichText::new("INDEPENDENT HTML/CSS PROTOTYPE").size(10.0).monospace().color(palette.muted));
+                ui.label(RichText::new("SERVO 0.9.0").size(18.0).strong().color(palette.text));
+                ui.label(RichText::new("STANDARDS-BASED WEB RENDERER").size(10.0).monospace().color(palette.muted));
             });
         });
         ui.add_space(15.0);
@@ -1051,14 +1074,14 @@ impl LucidApp {
         ui.add_space(14.0);
         ui.label(RichText::new("NETWORK GOVERNOR").strong().color(palette.text));
         ui.add(egui::Slider::new(&mut self.profile.navigation_limit_kib, 0..=4096).text("Per-navigation HTML cap (KiB/s)"));
-        ui.label(RichText::new(if self.profile.navigation_limit_kib == 0 { "Unlimited" } else { "Applied to top-level HTML transfers; resource-level governance is still being developed." }).size(11.0).color(palette.muted));
+        ui.label(RichText::new(if self.profile.navigation_limit_kib == 0 { "Unlimited" } else { "Applies to internal Lucid prototype-page transfers. Servo manages network transfers for HTTP(S) sites." }).size(11.0).color(palette.muted));
         ui.add_space(14.0);
         ui.label(RichText::new("LUCID PROTECT").strong().color(palette.text));
-        ui.checkbox(&mut self.profile.navigation_protection, "Block known advertising and tracking hosts on top-level navigation");
-        ui.label(RichText::new("This first-party list only filters page URLs. Full ad blocking requires resource loading, filter-list parsing and per-origin request interception.").size(11.0).color(palette.muted));
+        ui.checkbox(&mut self.profile.navigation_protection, "Block known advertising and tracking hosts on navigation");
+        ui.label(RichText::new("This first-party list blocks known navigation hosts; the filter-list engine also intercepts Servo page resource requests.").size(11.0).color(palette.muted));
         ui.add_space(14.0);
         ui.label(RichText::new("ENGINE ISOLATION").strong().color(palette.text));
-        ui.label(RichText::new("Per-site CPU/RAM limits require renderer processes. Lucid currently renders in one process, so no fake per-tab limits are shown.").size(11.0).color(palette.muted));
+        ui.label(RichText::new("Servo currently runs in-process with a software rendering bridge. A separate renderer process, Windows sandbox and shared GPU surface are future engineering gates.").size(11.0).color(palette.muted));
     }
 
     fn draw_mods(&mut self, ui: &mut egui::Ui, palette: Palette, ctx: &egui::Context) {
@@ -1308,7 +1331,7 @@ impl LucidApp {
             if count == 0 {
                 "No remote filter lists downloaded yet; built-in rules are active.".to_owned()
             } else {
-                format!("{count} network filter lists active; refreshed at launch.")
+                format!("{count} cached network filter lists active.")
             }
         };
         ui.label(RichText::new(filter_status).size(11.0).color(palette.muted));
@@ -1321,10 +1344,10 @@ impl LucidApp {
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
-        ui.label(RichText::new("Lucid Native Engine · HTML / CSS / Layout").color(palette.text));
-        ui.label(RichText::new("Independent HTTP(S), parsing, resource loading and native painting. No embedded browser engine.")
+        ui.label(RichText::new("Servo 0.9.0 · HTML / CSS / JavaScript").color(palette.text));
+        ui.label(RichText::new("Servo renders HTTP(S) pages inside Lucid tabs. Lucid retains the native browser interface and privacy controls.")
             .size(11.0).color(palette.muted));
-        ui.label(RichText::new("Lucid Script is a limited interpreter prototype, not full ECMAScript. Modern websites may render incompletely.")
+        ui.label(RichText::new("Internal lucid://demo pages still use the experimental Lucid renderer. HTTP(S) websites use Servo.")
             .size(11.0).color(palette.muted));
         ui.add_space(12.0);
         if ui.button("Save settings now").clicked() { self.persist_profile(); }
