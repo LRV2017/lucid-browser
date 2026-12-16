@@ -4,7 +4,7 @@ Lucid is an independent Windows desktop browser project. It does not embed Chrom
 
 ## Architecture
 
-- **Native browser shell:** Rust + eframe/egui. Owns windows, tabs, workspaces, address/search navigation, profiles, bookmarks, history, downloads, appearance and settings.
+- **Native browser shell:** Rust + eframe/egui. Owns windows, tabs, workspaces, address/search navigation, profiles, bookmarks, downloads, appearance and settings. Browsing and search history are not saved.
 - **Lucid Engine:** `crates/lucid-engine`. Owns the current HTML parser, DOM-related structures, CSS parsing, resource discovery, layout primitives and paint operations.
 - **Lucid Script:** `crates/lucid-script`. An original, bounded JavaScript-like interpreter prototype. It currently supports a small language subset and is not ECMAScript-compliant.
 - **Lucid Network:** the browser's HTTP(S) and resource-fetching path uses Rust networking/TLS libraries. Resource loading and page parsing are performed by Lucid code; no embedded browser engine is involved.
@@ -21,9 +21,15 @@ General-purpose libraries are used for the desktop UI, TLS/network transport, se
 - A small inline-script interpreter prototype with execution limits, basic variables/expressions/control flow, `console.log` and `document.title`.
 - Initial tuple-origin and CORS response-policy primitives plus an HTTPS-to-HTTP active-subresource check; these are not yet a complete Same-Origin Policy, Fetch or CORS implementation.
 - Initial filter-list-based network request blocking for top-level pages and the subresources currently loaded by the prototype.
-- Local profiles, bookmarks, history, downloads, themes and basic performance controls.
+- Local preferences, bookmarks, downloads, themes and basic performance controls.
+- No Lucid analytics or telemetry; browsing history, search queries and open-tab URLs are not persisted. Per-tab back/forward state exists only in memory.
+- Filter lists load from the local cache; remote filter-list refresh requires an explicit user action.
 
 These foundations are experimental. They are not a modern, standards-complete browser engine.
+
+## Privacy
+
+Lucid's local data and network behavior are described in [docs/PRIVACY.md](docs/PRIVACY.md). No telemetry or browsing/search-history persistence is intended. Search providers and websites still receive ordinary network requests, so this does not make browsing anonymous.
 
 ## Not implemented yet
 
