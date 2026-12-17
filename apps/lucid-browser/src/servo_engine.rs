@@ -2,9 +2,9 @@
 //!
 //! Servo owns HTML, CSS, JavaScript, layout and paint for HTTP(S) documents.
 //! Lucid retains the window chrome, tabs, workspaces and privacy controls.
-//! This first embedder path uses Servo's software rendering context and copies
-//! completed frames into egui textures. A shared GPU surface can replace this
-//! readback bridge after the native window/context hand-off is implemented.
+//! Servo renders into GPU-backed offscreen framebuffers. The current egui
+//! presentation bridge reads completed frames back to CPU RGBA memory and
+//! uploads them as egui textures; shared-surface presentation is future work.
 
 use std::{
     collections::BTreeMap,
@@ -407,6 +407,20 @@ impl ServoHost {
 
     pub fn is_animating(&self) -> bool {
         self.animating.load(Ordering::Acquire)
+    }
+
+    /// Current page zoom for a tab, using Servo's standards-aware page zoom.
+    pub fn page_zoom(&self, tab_id: u64) -> Option<f32> {
+        self.views.get(&tab_id).map(|view| view.webview.page_zoom())
+    }
+
+    /// Set page zoom. Keep the range familiar to desktop browser users.
+    pub fn set_page_zoom(&self, tab_id: u64, zoom: f32) -> bool {
+        let Some(view) = self.views.get(&tab_id) else {
+            return false;
+        };
+        view.webview.set_page_zoom(zoom.clamp(0.25, 5.0));
+        true
     }
 
     pub fn can_go_back(&self, tab_id: u64) -> bool {
