@@ -21,10 +21,12 @@ use dpi::PhysicalSize;
 use eframe::egui;
 use servo::{
     InputEvent, Key, KeyState, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, NamedKey, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext,
+    MouseMoveEvent, NamedKey, OffscreenRenderingContext, RenderingContext, Servo, ServoBuilder,
     WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate,
+    WindowRenderingContext,
     WheelDelta, WheelEvent, WheelMode,
 };
+use raw_window_handle::{DisplayHandle, WindowHandle};
 use url::Url;
 
 use super::adblock::AdBlockService;
@@ -187,13 +189,34 @@ pub struct ServoHost {
     servo: Servo,
     views: BTreeMap<u64, ServoTabView>,
     frame_rx: Receiver<ServoFrame>,
-    frame_tx: Sender<ServoFrame>,
+    frame_tx: SyncSender<ServoFrame>,
     animating: Arc<AtomicBool>,
     active_tab_id: Option<u64>,
+    parent_context: Rc<WindowRenderingContext>,
 }
 
 impl ServoHost {
-    pub fn new(context: egui::Context) -> Self {
+    pub fn new(
+        context: egui::Context,
+        display_handle: DisplayHandle<'_>,
+        window_handle: WindowHandle<'_>,
+        initial_size: [u32; 2],
+    ) -> Result<Self, String> {
+        // Use Servo's native Surfman adapter instead of its explicitly software-only
+        // OSMesa context. The window surface is detached immediately: Lucid/egui
+        // owns presentation, while Servo renders into GPU-backed offscreen FBOs.
+        let parent_context = Rc::new(
+            WindowRenderingContext::new(
+                display_handle,
+                window_handle,
+                PhysicalSize::new(initial_size[0].max(1), initial_size[1].max(1)),
+            )
+            .map_err(|error| format!("Could not create Servo hardware GL context: {error:?}"))?,
+        );
+        parent_context
+            .take_window()
+            .map_err(|error| format!("Could not detach Servo's GL context from the browser window: {error:?}"))?;
+
         // Servo's TLS backend is supplied by the selected aws-lc-rs feature.
         // Installation is process-wide; an already-installed provider is fine.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -223,7 +246,8 @@ impl ServoHost {
             frame_tx,
             animating: Arc::new(AtomicBool::new(false)),
             active_tab_id: None,
-        }
+            parent_context,
+        })
     }
 
     pub fn navigate(
@@ -244,8 +268,12 @@ impl ServoHost {
 
         let width = initial_size[0].max(1);
         let height = initial_size[1].max(1);
-        let rendering_context = SoftwareRenderingContext::new(PhysicalSize::new(width, height))
-            .map_err(|error| format!("Could not create Servo rendering surface: {error:?}"))?;
+        // This framebuffer is allocated by the native GPU context shared with
+        // Servo's parent window context. Rendering stays on the GPU; only the
+        // completed frame is read back for the current egui texture bridge.
+        let rendering_context = self
+            .parent_context
+            .offscreen_context(PhysicalSize::new(width, height));
         let rendering_context: Rc<dyn RenderingContext> = Rc::new(rendering_context);
 
         let visible = Arc::new(AtomicBool::new(true));
