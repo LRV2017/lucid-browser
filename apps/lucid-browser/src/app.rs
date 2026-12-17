@@ -205,8 +205,36 @@ impl Default for LucidApp {
 }
 
 impl LucidApp {
-    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        Self::default()
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+
+        let mut app = Self::default();
+        match (cc.display_handle(), cc.window_handle()) {
+            (Ok(display_handle), Ok(window_handle)) => {
+                match ServoHost::new(
+                    cc.egui_ctx.clone(),
+                    display_handle,
+                    window_handle,
+                    [1280, 760],
+                ) {
+                    Ok(host) => {
+                        app.servo_host = Some(host);
+                        app.status = "Servo hardware renderer ready".into();
+                    }
+                    Err(error) => {
+                        app.status = format!("Servo GPU renderer unavailable: {error}");
+                    }
+                }
+            }
+            (display_result, window_result) => {
+                app.status = format!(
+                    "Servo GPU renderer unavailable: display={:?}, window={:?}",
+                    display_result.err(),
+                    window_result.err()
+                );
+            }
+        }
+        app
     }
 
     fn active(&self) -> &Tab { &self.tabs[self.active_tab] }
@@ -398,10 +426,15 @@ impl LucidApp {
                 return;
             }
 
-            if self.servo_host.is_none() {
-                self.servo_host = Some(ServoHost::new(ctx.clone()));
-            }
-            let result = self.servo_host.as_mut().expect("Servo host was created").navigate(
+            let Some(host) = self.servo_host.as_mut() else {
+                let tab = self.active_mut();
+                tab.loading = false;
+                tab.error = Some("Servo's hardware renderer could not initialize. Check the Lucid status message and restart after resolving the GPU context error.".into());
+                self.status = "Servo GPU renderer unavailable".into();
+                ctx.request_repaint();
+                return;
+            };
+            let result = host.navigate(
                 tab_id,
                 &url,
                 ctx.clone(),
