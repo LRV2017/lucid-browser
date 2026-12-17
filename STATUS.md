@@ -18,6 +18,8 @@ These are source-level optimizations, not measured speed claims. Windows CI and 
 - Native eframe/egui desktop shell with tabs, workspaces, address/search navigation and Lucid Calm / Lucid Cyberpunk themes.
 - Servo 0.9.0 is linked into the browser and handles HTTP(S) HTML, CSS, JavaScript, layout, and painting.
 - Lucid creates a Servo WebView for each network tab and forwards pointer, keyboard and wheel input into it.
+- Page zoom controls call Servo `WebView::set_page_zoom`, keeping zoomed layout and page device-pixel ratio in Servo rather than scaling the captured bitmap.
+- Servo build features include WebGL, WebGPU, WebXR, gamepad, clipboard and Brotli compression streams; actual API availability still depends on Servo support and platform integration.
 - Servo renders into GPU-backed offscreen framebuffers; completed frames are still read back to CPU memory and uploaded as egui textures. This is not a zero-copy compositor.
 - Servo WebView resource requests pass through Lucid's existing ad/tracker filter callback.
 - The former Lucid HTML/CSS parser and Lucid Script interpreter remain in the repository for the internal `lucid://demo` page and experiments only.
@@ -37,6 +39,7 @@ These are source-level optimizations, not measured speed claims. Windows CI and 
 
 - The Servo dependency and WebView embedder have been added, but Windows compilation, runtime smoke tests and real-site compatibility tests have not yet been run on this branch.
 - The current GPU-backed offscreen/readback bridge still copies frames through CPU memory; a shared-GPU-surface path is not implemented.
+- The Windows build now selects Surfman’s native WGL path by omitting Servo’s optional `no-wgl` ANGLE/EGL feature. This avoids the separate mozangle C++ build dependency that previously failed on the hosted Windows toolchain; Windows CI must confirm the native path.
 - Servo's supported web platform is not Chrome parity. Site compatibility, performance and memory behavior need repeatable benchmarks and a real-site test matrix.
 - Servo is currently in-process in the Lucid app. Process isolation and a verified Windows sandbox are not provided by this first integration.
 
