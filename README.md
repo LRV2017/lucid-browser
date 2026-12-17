@@ -1,40 +1,43 @@
 # Lucid Browser
 
-Lucid is an independent Windows desktop browser project. It does not embed Chromium, CEF, WebView2, Blink, WebKit or Gecko. Lucid owns its navigation shell and the experimental HTML, DOM, CSS, layout, resource and paint code used to display pages.
+Lucid is an independent Windows desktop browser project. It embeds the Servo web engine for HTTP(S) page rendering; it does not embed Chromium, CEF, Microsoft Edge WebView2, Blink, WebKit or Gecko. Lucid owns the native browser shell, tabs, workspaces, privacy controls and product experience.
 
 ## Architecture
 
-- **Native browser shell:** Rust + eframe/egui. Owns windows, tabs, workspaces, address/search navigation, profiles, bookmarks, history, downloads, appearance and settings.
-- **Lucid Engine:** `crates/lucid-engine`. Owns the current HTML parser, DOM-related structures, CSS parsing, resource discovery, layout primitives and paint operations.
-- **Lucid Script:** `crates/lucid-script`. An original, bounded JavaScript-like interpreter prototype. It currently supports a small language subset and is not ECMAScript-compliant.
-- **Lucid Network:** the browser's HTTP(S) and resource-fetching path uses Rust networking/TLS libraries. Resource loading and page parsing are performed by Lucid code; no embedded browser engine is involved.
-- **Browser services:** profile persistence, ad/tracker request filtering, downloads, performance monitoring and protection controls live in the Lucid application.
-
-General-purpose libraries are used for the desktop UI, TLS/network transport, serialization and image decoding. They are not browser engines.
+- **Native browser shell:** Rust + eframe/egui. Owns windows, tabs, workspaces, address/search navigation, profiles, bookmarks, downloads, appearance and settings. Browsing and search history are not saved.
+- **Servo renderer:** Servo 0.9.0 supplies the HTML, DOM, CSS, JavaScript, layout and page-painting engine for HTTP(S) sites. Lucid embeds the Rust library directly; it is not a Chromium or WebView wrapper.
+- **Native Lucid shell:** Rust + eframe/egui owns windows, tabs, workspaces, address/search navigation, bookmarks, downloads, themes and settings.
+- **Lucid internal renderer:** `crates/lucid-engine` and `crates/lucid-script` remain experimental prototypes for the built-in `lucid://demo` page and engine experiments; they are not used for ordinary HTTP(S) websites.
+- **Browser services:** profile persistence, privacy defaults and ad/tracker request interception live in Lucid. Servo resource requests are passed through Lucid's filter service.
 
 ## Current verified scope
 
 - Native browser window, tabs, workspaces and address/search navigation.
-- HTTP(S) document fetching through Lucid's own page-loading path.
-- A limited Lucid-owned HTML parser, mutable DOM node/document primitives, standalone event dispatch (capture/target/bubble), basic CSS parsing/cascade, vertical layout and native paint operations.
-- Bounded raster image decoding and selected linked stylesheet loading.
-- Shared keep-alive HTTP connection pooling, HTTP/2 support, compressed responses, and bounded parallel fetches for independent stylesheets/images (up to eight workers), preserving stylesheet order.
-- A small inline-script interpreter prototype with execution limits, basic variables/expressions/control flow, `console.log` and `document.title`.
+- Servo 0.9.0 is linked into the Lucid executable and is the renderer used for HTTP(S) documents.
+- Servo WebViews are embedded inside Lucid tabs; mouse, keyboard and wheel input are forwarded into the page.
+- Lucid's existing ad/tracker request filter is connected to Servo's web-resource interception callback.
+- The former Lucid HTML/CSS/script prototype remains available for the internal `lucid://demo` page and experiments, not ordinary websites.
 - Initial tuple-origin and CORS response-policy primitives plus an HTTPS-to-HTTP active-subresource check; these are not yet a complete Same-Origin Policy, Fetch or CORS implementation.
 - Initial filter-list-based network request blocking for top-level pages and the subresources currently loaded by the prototype.
-- Local profiles, bookmarks, history, downloads, themes and basic performance controls.
+- Local preferences, bookmarks, downloads, themes and basic performance controls.
+- No Lucid analytics or telemetry; browsing history, search queries and open-tab URLs are not persisted. Per-tab back/forward state exists only in memory.
+- Filter lists load from the local cache; remote filter-list refresh requires an explicit user action.
 
-These foundations are experimental. They are not a modern, standards-complete browser engine. Network optimizations are source-level changes awaiting Windows CI and real-site measurement; they do not establish Chrome-equivalent speed.
+Servo provides a much more complete web platform than Lucid's former prototype, but it is not a Chrome-equivalent browser engine. The current Lucid embedder uses GPU-backed offscreen rendering with a CPU readback bridge into egui, so throughput and animation performance are not yet representative of a hardware-accelerated browser.
+
+## Privacy
+
+Lucid's local data and network behavior are described in [docs/PRIVACY.md](docs/PRIVACY.md). No telemetry or browsing/search-history persistence is intended. Search providers and websites still receive ordinary network requests, so this does not make browsing anonymous.
 
 ## Not implemented yet
 
-Lucid does not yet provide the complete WHATWG HTML tree-construction algorithm, standards-complete DOM/Web IDL and events, production CSS layout, full ECMAScript, DOM bindings, asynchronous event loop, browser APIs, cookies, origin-isolated storage, service workers, WebSockets, WebRTC, HTTP/2 and HTTP/3 policy integration, GPU compositor, WebGL/WebGPU, full audio/video playback, browser extensions, DevTools, PDF/printing, accessibility tree, site isolation or a production Windows renderer sandbox.
+Lucid does not yet provide Chrome-level site compatibility or performance, a shared GPU surface between Servo and egui, production renderer/site isolation, a verified Windows sandbox, complete permission mediation, audited storage partitioning, extension support, built-in DevTools, PDF/printing, or full media/accessibility integration. Servo's web-platform support is evolving, and individual sites and APIs may still fail.
 
 Complex, script-heavy websites are expected to render incorrectly or fail. The inline-script interpreter is a restricted prototype and must not be treated as a general JavaScript runtime. Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing.
 
 ## Windows build
 
-GitHub Actions builds and packages the native Lucid executable without downloading or bundling a browser-engine runtime.
+GitHub Actions builds the native Lucid executable with Servo linked in. It does not download or bundle a Chromium/WebView2 runtime.
 
 1. Open [GitHub Actions](https://github.com/LRV2017/lucid-browser/actions).
 2. Select the latest successful Windows build.

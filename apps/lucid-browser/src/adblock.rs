@@ -78,81 +78,78 @@ impl AdBlockService {
             enabled: Arc::new(AtomicBool::new(true)),
             blocked: Arc::new(AtomicU64::new(0)),
             active_filter_lists: Arc::new(AtomicU64::new(0)),
-            filter_lists_ready: Arc::new(AtomicBool::new(false)),
+            filter_lists_ready: Arc::new(AtomicBool::new(true)),
         };
 
-        // Activate cached lists before doing any network I/O. A slow or offline list server
-        // must not leave a returning user on the small built-in fallback rules.
-        let updater = service.clone();
+        // Startup does not contact remote filter-list providers. It only loads
+        // previously cached lists from disk and keeps the built-in fallback active.
+        let cache_dir = filter_cache_directory();
+        let _ = fs::create_dir_all(&cache_dir);
+        let mut cached_lists = BTreeMap::new();
+        for (file_name, _) in FILTER_LISTS {
+            if let Ok(cached) = fs::read_to_string(cache_dir.join(file_name)) {
+                if is_valid_filter_list(&cached) {
+                    cached_lists.insert(file_name.to_owned(), cached);
+                }
+            }
+        }
+        if !cached_lists.is_empty() {
+            install_filter_lists(&service, &cached_lists);
+        }
+        service
+    }
+
+    /// Refresh filter lists only after an explicit user action.
+    /// The list hosts can see the user's network address when this runs.
+    pub fn refresh_filter_lists(&self) -> bool {
+        if self.filter_lists_ready.compare_exchange(
+            true, false, Ordering::Relaxed, Ordering::Relaxed
+        ).is_err() {
+            return false;
+        }
+
+        let updater = self.clone();
         thread::spawn(move || {
             let cache_dir = filter_cache_directory();
             let _ = fs::create_dir_all(&cache_dir);
-
             let mut lists = BTreeMap::new();
+
+            // Keep cached filters active while downloading replacements.
             for (file_name, _) in FILTER_LISTS {
-                let cached_path = cache_dir.join(file_name);
-                if let Ok(cached) = fs::read_to_string(&cached_path) {
+                if let Ok(cached) = fs::read_to_string(cache_dir.join(file_name)) {
                     if is_valid_filter_list(&cached) {
                         lists.insert(file_name.to_owned(), cached);
                     }
                 }
             }
 
-            if !lists.is_empty() {
-                install_filter_lists(&updater, &lists);
-                updater.filter_lists_ready.store(true, Ordering::Relaxed);
-            }
-
-            // Fetch every source concurrently. Cached versions remain active until a fresh,
-            // non-empty text list has been downloaded and validated.
             let client = reqwest::blocking::Client::builder()
-                .user_agent("LucidBrowser/0.0.3 (built-in content blocker)")
+                .user_agent("LucidBrowser/0.0.3 (manual content-filter update)")
                 .connect_timeout(Duration::from_secs(8))
                 .timeout(Duration::from_secs(20))
                 .build();
 
             if let Ok(client) = client {
-                let jobs = FILTER_LISTS
-                    .iter()
-                    .map(|(file_name, url)| {
-                        let file_name = (*file_name).to_owned();
-                        let url = (*url).to_owned();
-                        let client = client.clone();
-                        let cache_dir = cache_dir.clone();
+                let jobs = FILTER_LISTS.iter().map(|(file_name, url)| {
+                    let file_name = (*file_name).to_owned();
+                    let url = (*url).to_owned();
+                    let client = client.clone();
+                    let cache_dir = cache_dir.clone();
 
-                        thread::spawn(move || -> Option<(String, String)> {
-                            let response = client
-                                .get(&url)
-                                .send()
-                                .ok()?
-                                .error_for_status()
-                                .ok()?;
-
-                            if response
-                                .content_length()
-                                .is_some_and(|length| length > MAX_FILTER_LIST_BYTES)
-                            {
-                                return None;
-                            }
-
-                            let mut bytes = Vec::new();
-                            let mut limited_reader = response.take(MAX_FILTER_LIST_BYTES + 1);
-                            limited_reader.read_to_end(&mut bytes).ok()?;
-                            if bytes.len() as u64 > MAX_FILTER_LIST_BYTES {
-                                return None;
-                            }
-
-                            let text = String::from_utf8(bytes).ok()?;
-                            if !is_valid_filter_list(&text) {
-                                return None;
-                            }
-
-                            // Keep the previous cache intact unless the replacement is usable.
-                            let _ = fs::write(cache_dir.join(&file_name), &text);
-                            Some((file_name, text))
-                        })
+                    thread::spawn(move || -> Option<(String, String)> {
+                        let response = client.get(&url).send().ok()?.error_for_status().ok()?;
+                        if response.content_length().is_some_and(|length| length > MAX_FILTER_LIST_BYTES) {
+                            return None;
+                        }
+                        let mut bytes = Vec::new();
+                        response.take(MAX_FILTER_LIST_BYTES + 1).read_to_end(&mut bytes).ok()?;
+                        if bytes.len() as u64 > MAX_FILTER_LIST_BYTES { return None; }
+                        let text = String::from_utf8(bytes).ok()?;
+                        if !is_valid_filter_list(&text) { return None; }
+                        let _ = fs::write(cache_dir.join(&file_name), &text);
+                        Some((file_name, text))
                     })
-                    .collect::<Vec<_>>();
+                }).collect::<Vec<_>>();
 
                 let mut refreshed_any = false;
                 for job in jobs {
@@ -161,18 +158,13 @@ impl AdBlockService {
                         refreshed_any = true;
                     }
                 }
-
                 if refreshed_any {
                     install_filter_lists(&updater, &lists);
                 }
             }
-
-            // A zero count means that online lists were unavailable and only the built-in
-            // fallback rules are active. The settings screen makes that state visible.
             updater.filter_lists_ready.store(true, Ordering::Relaxed);
         });
-
-        service
+        true
     }
 
     pub fn is_enabled(&self) -> bool {
