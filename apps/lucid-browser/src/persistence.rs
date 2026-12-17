@@ -42,8 +42,12 @@ pub struct BrowserProfile {
     pub active_workspace: String,
     pub workspaces: Vec<String>,
     pub bookmarks: Vec<Bookmark>,
+    /// Intentionally excluded from serialization. Kept empty for legacy profile compatibility.
+    #[serde(skip)]
     pub history: Vec<HistoryEntry>,
     pub quick_links: Vec<QuickLink>,
+    /// Tab URLs and per-tab back stacks are never written to disk.
+    #[serde(skip)]
     pub session_tabs: Vec<SavedTab>,
     pub bookmarks_bar: bool,
     pub memory_saver: bool,
@@ -56,7 +60,7 @@ pub struct BrowserProfile {
 impl Default for BrowserProfile {
     fn default() -> Self {
         Self {
-            schema_version: 1,
+            schema_version: 3,
             theme: "calm".into(),
             accent: "lavender".into(),
             active_workspace: "Personal".into(),
@@ -82,10 +86,18 @@ impl Default for BrowserProfile {
 impl BrowserProfile {
     pub fn load() -> Self {
         let path = profile_path();
-        match fs::read_to_string(path) {
+        let existed = path.exists();
+        let loaded = match fs::read_to_string(&path) {
             Ok(contents) => serde_json::from_str(&contents).unwrap_or_default(),
             Err(_) => Self::default(),
+        };
+
+        // Legacy history and session URL fields are ignored by serde(skip). Rewrite an
+        // existing profile once so previously saved browsing data is removed from disk.
+        if existed {
+            let _ = loaded.save();
         }
+        loaded
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -94,9 +106,10 @@ impl BrowserProfile {
         fs::create_dir_all(parent).map_err(|error| format!("Could not create profile folder: {error}"))?;
 
         let mut snapshot = self.clone();
-        snapshot.schema_version = 1;
-        snapshot.history.truncate(500);
-        snapshot.session_tabs.truncate(30);
+        snapshot.schema_version = 3;
+        // Browsing/search history and tab URLs are never persisted.
+        snapshot.history.clear();
+        snapshot.session_tabs.clear();
         let json = serde_json::to_vec_pretty(&snapshot)
             .map_err(|error| format!("Could not serialize profile: {error}"))?;
 
@@ -178,11 +191,33 @@ mod tests {
     }
 
     #[test]
-    fn history_is_bounded() {
+    fn browsing_history_and_tab_urls_are_never_serialized() {
         let mut profile = BrowserProfile::default();
-        for index in 0..510 {
-            profile.add_history(format!("Page {index}"), format!("https://example.com/{index}"));
-        }
-        assert_eq!(profile.history.len(), 500);
+        profile.add_history("Search".into(), "https://duckduckgo.com/?q=private+query".into());
+        profile.session_tabs.push(SavedTab {
+            title: "Private query".into(),
+            url: "https://duckduckgo.com/?q=private+query".into(),
+            workspace: "Personal".into(),
+            pinned: false,
+            history: vec!["https://example.com".into()],
+            history_index: 0,
+        });
+
+        let serialized = serde_json::to_string(&profile).expect("profile should serialize");
+        assert!(!serialized.contains("private query"));
+        assert!(!serialized.contains("session_tabs"));
+        assert!(!serialized.contains("\"history\""));
+    }
+
+    #[test]
+    fn legacy_history_and_session_urls_are_ignored_when_loading() {
+        let legacy = r#"{
+            "schema_version": 1,
+            "history": [{"title":"Search","url":"https://example.com/?q=secret","visited_at_unix":1}],
+            "session_tabs": [{"title":"Secret","url":"https://example.com/?q=secret","workspace":"Personal","pinned":false,"history":["https://example.com/?q=secret"],"history_index":0}]
+        }"#;
+        let profile: BrowserProfile = serde_json::from_str(legacy).expect("legacy profile should load");
+        assert!(profile.history.is_empty());
+        assert!(profile.session_tabs.is_empty());
     }
 }

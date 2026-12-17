@@ -1,18 +1,26 @@
 # Lucid Web Platform and Browser Engine Specification
 
 **Status:** Target requirements and engineering backlog. This document does not claim these features are implemented.
-**Product direction:** An independent native browser shell and a Lucid-owned standards-based web engine. Lucid must not embed Chromium, CEF, WebView2, Blink, WebKit or Gecko. The current lucid-engine and lucid-script crates are early prototypes; modern website compatibility is intentionally not claimed yet. All browser features must be implemented in Lucid and pass the compatibility, security, performance and conformance gates in this document.
+**Product direction:** An independent native browser shell embedding Servo as its standards-based HTTP(S) renderer. Lucid must not embed Chromium, CEF, WebView2, Blink, WebKit or Gecko. Servo provides the HTML, DOM, CSS, JavaScript, layout and paint implementation; Lucid owns the native shell, tab/workspace model, privacy defaults, ad/tracker policy and product-specific services. The former lucid-engine and lucid-script crates are internal prototypes, not the renderer used for ordinary websites.
 
 ## Implementation truth and principles
 
 - Keep the native Lucid UI, tab/workspace model, profile UX and product identity independent from the page engine.
-- Keep every browser subsystem owned by Lucid. General-purpose libraries may provide transport, TLS, codecs, GPU abstractions and OS primitives, but no embedded browser engine may supply page parsing, DOM, CSS, JavaScript or rendering.
-- Grow `crates/lucid-engine` behind explicit feature gates and test suites. Do not route everyday sites to an incomplete renderer merely to claim independence.
+- Keep the native Lucid UI, profile UX, privacy defaults, request filtering and product identity independent from the Servo renderer.
+- Keep Servo as the page engine for HTTP(S) sites; keep `crates/lucid-engine` and `crates/lucid-script` for internal demos and isolated experiments only.
+- Do not replace Servo with Chromium, CEF or WebView2. Keep the renderer boundary explicit so the Lucid shell can evolve independently.
 - Prefer standards and upstream conformance suites over ad-hoc compatibility claims: WHATWG HTML, CSSWG specifications, Web IDL, ECMAScript, Web Platform Tests (WPT), Test262, WebGL conformance and relevant media tests.
 - Implement security boundaries before exposing powerful APIs. Permissions, origin isolation, sandboxing and safe defaults are architecture requirements, not optional polish.
 - Track each capability as **Not started**, **Prototype**, **In progress**, or **Verified**. “Verified” requires automated tests and documented platform coverage; a compiling build alone is not verification.
-- Current prototype additions include mutable DOM nodes, event-target propagation, tuple-origin/CORS helpers and an initial mixed-content check. These foundations are not standards-complete and are not yet fully wired into script-exposed Web APIs.
+- Servo 0.9.0 is the current embedded renderer. Lucid's previous mutable DOM nodes, event-target propagation, tuple-origin/CORS helpers and mixed-content prototype are not the primary page engine and must not be represented as production browser security boundaries.
 - Build incrementally. The complete scope below is a multi-year browser-engine program, not one commit or a realistic single release.
+
+
+## Servo integration baseline
+
+The current HTTP(S) renderer is Servo 0.9.0. The first Lucid embedder uses `ServoBuilder`, `WebViewBuilder` and `SoftwareRenderingContext`, then transfers rendered frames into egui textures. Servo resource requests are intercepted by Lucid's ABP-compatible filter service. Browser chrome, tabs, address/search, bookmarks, workspaces and profile privacy settings remain Lucid-owned.
+
+This baseline is not the final performance architecture. The software rendering context is a slow/readback path. The next rendering milestone is to share a hardware-accelerated rendering surface with the native application instead of copying screenshots. The initial integration also runs Servo in-process; process isolation and a verified Windows sandbox are separate security milestones.
 
 ## 1. HTML and DOM engine
 

@@ -1,6 +1,6 @@
 # Lucid Security Principles
 
-Lucid parses and paints untrusted network content directly. Security is a foundational requirement, not a final polish task.
+Lucid embeds Servo to parse, execute and paint untrusted network content. Security is a foundational requirement, not a final polish task.
 
 ## Required protections before general browsing
 
@@ -17,11 +17,11 @@ Lucid parses and paints untrusted network content directly. Security is a founda
 
 ## Current prototype limitations
 
-Lucid does not embed Chromium, CEF, WebView2 or another browser engine. It uses its own early HTML/CSS/resource/layout/paint code and a separate limited Lucid Script interpreter. The native browser shell currently fetches HTTP(S) documents and selected resources through Rust networking/TLS libraries.
+Lucid embeds Servo 0.9.0 for HTTP(S) sites and does not embed Chromium, CEF or WebView2. The old Lucid HTML/CSS/script prototype remains only for internal demo pages.
 
-Lucid has early tuple-origin, CORS response-header and mixed-content helper primitives, but they are not yet a complete or universally enforced origin security model. DOM event targets are linked to the mutable DOM tree, but script-controlled handlers are not exposed.
+Servo currently renders in-process through a software rendering context and frame readback. This initial integration does not create a separate renderer process or a verified Windows sandbox. Servo's origin and web security mechanisms are used by the engine, but Lucid's embedder still needs verification of storage partitioning, permission prompts, crash containment, blocked-request behavior and origin-policy handling.
 
-The page renderer and restricted script interpreter currently run in the browser application process. The interpreter has execution limits and no filesystem, process or network host APIs, but this is not a renderer sandbox. Lucid does not yet have production-grade site isolation, a complete origin model, cookies/storage security model, a complete DOM event model, mature permission manager or independent security audit.
+Do not treat the old Lucid tuple-origin/CORS helper prototypes as enforcement boundaries for the Servo renderer. Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing until the embedding, sandbox and policy review milestones have passed.
 
 Do not use experimental Lucid builds for sensitive accounts, payments or security-critical browsing.
 
