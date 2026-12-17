@@ -1,0 +1,45 @@
+name: Servo Windows validation
+
+on:
+  push:
+    branches: [main, privacy-no-history]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-msvc:
+    name: Windows x64 / native WGL / Servo
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+
+      - name: Compile and run workspace tests
+        run: cargo test --workspace --all-targets --release
+
+      - name: Build Lucid Browser
+        run: cargo build --package lucid-browser --release
+
+      - name: Upload Windows browser executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lucid-Browser-Windows-x64-Servo
+          path: target/release/lucid-browser.exe
+          if-no-files-found: error
+          retention-days: 14
