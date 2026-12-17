@@ -6,6 +6,7 @@ This is the dependency-ordered plan for an independent browser platform. Lucid m
 
 - [x] Native eframe/egui desktop shell with tabs, workspaces, address/search navigation and Lucid themes.
 - [x] HTTP(S) document loading through Lucid's own Rust networking/resource path.
+- [x] Shared keep-alive HTTP client, HTTP/2 negotiation, compressed response decoding and bounded parallel CSS/image loading (CI/benchmark verification pending).
 - [x] Limited Lucid-owned HTML parser and page document representation.
 - [x] Basic CSS subset, vertical layout and native paint operations.
 - [x] Bounded raster image loading and linked stylesheet parsing.
@@ -64,7 +65,8 @@ The checkboxes above describe implemented foundations only. The current renderer
 - [x] Add tuple-origin parsing, same-origin comparison, basic potentially-trustworthy checks and a limited CORS response-header decision helper.
 - [x] Add a first active mixed-content subresource check for HTTPS documents.
 - [ ] Centralize all fetches through the Lucid network service and one origin-aware request policy.
-- [ ] HTTP/1.1 pooling, HTTP/2, HTTP/3/QUIC, Brotli/Zstandard, cache directives, ETag revalidation and cache eviction.
+- [x] HTTP/1.1 keep-alive pooling, HTTP/2 negotiation and gzip/Brotli response decoding.
+- [ ] HTTP/3/QUIC, cache directives, ETag revalidation and cache eviction.
 - [ ] TLS verification, HSTS, certificate UX, system/PAC/SOCKS proxies and DoH policy.
 - [ ] RFC-compatible cookies, SameSite, Secure, HttpOnly and partitioned cookies.
 - [ ] localStorage, sessionStorage, IndexedDB, Cache API, Origin Private File System and quota/eviction policy.

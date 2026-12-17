@@ -5,6 +5,12 @@
 //! it does not yet parse CSS, execute scripts, decode media, or render pages.
 
 use std::io::Read;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
+use std::thread;
 use std::time::Duration;
 
 use reqwest::blocking::Client;
@@ -48,6 +54,7 @@ pub enum ResourceError {
     HttpStatus(reqwest::StatusCode),
     TooLarge { limit: usize },
     Io(std::io::Error),
+    WorkerFailed,
 }
 
 impl std::fmt::Display for ResourceError {
@@ -59,6 +66,7 @@ impl std::fmt::Display for ResourceError {
             Self::HttpStatus(status) => write!(f, "resource server returned HTTP {status}"),
             Self::TooLarge { limit } => write!(f, "resource exceeded the {limit}-byte limit"),
             Self::Io(error) => write!(f, "could not read resource body: {error}"),
+            Self::WorkerFailed => f.write_str("resource worker exited before returning its result"),
         }
     }
 }
@@ -75,24 +83,98 @@ impl From<reqwest::Error> for ResourceError {
 ///
 /// The default per-resource cap is intentionally conservative. Streaming media
 /// and large downloads will use a separate streaming pipeline in a later stage.
+#[derive(Clone)]
 pub struct ResourceLoader {
     client: Client,
     max_resource_bytes: usize,
 }
 
+/// Build one process-wide HTTP client so navigations and subresources share
+/// keep-alive connections and the same bounded connection pool.
+pub fn shared_http_client() -> Result<Client, reqwest::Error> {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+
+    let client = Client::builder()
+        .user_agent("LucidBrowser/0.0.4 (independent rendering engine)")
+        .timeout(Duration::from_secs(25))
+        .connect_timeout(Duration::from_secs(8))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(16)
+        .redirect(Policy::limited(10))
+        .build()?;
+
+    // Another navigation may have initialized the pool simultaneously.
+    let _ = CLIENT.set(client);
+    Ok(CLIENT.get().expect("HTTP client initialized above").clone())
+}
+
 impl ResourceLoader {
     pub fn new(max_resource_bytes: usize) -> Result<Self, reqwest::Error> {
-        let client = Client::builder()
-            .user_agent("LucidBrowser/0.0.2 (LucidEngine)")
-            .timeout(Duration::from_secs(25))
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(Policy::limited(10))
-            .build()?;
-        Ok(Self { client, max_resource_bytes: max_resource_bytes.max(1) })
+        Ok(Self {
+            client: shared_http_client()?,
+            max_resource_bytes: max_resource_bytes.max(1),
+        })
     }
 
     pub fn max_resource_bytes(&self) -> usize {
         self.max_resource_bytes
+    }
+
+    /// Fetch independent resources concurrently while returning results in the
+    /// original document order. Callers choose a conservative worker limit;
+    /// the HTTP client and its connection pool are shared by every worker.
+    pub fn fetch_many(
+        &self,
+        references: &[ResourceReference],
+        max_concurrent: usize,
+    ) -> Vec<Result<FetchedResource, ResourceError>> {
+        if references.is_empty() {
+            return Vec::new();
+        }
+
+        let worker_count = max_concurrent.max(1).min(references.len());
+        let next_index = AtomicUsize::new(0);
+        let (sender, receiver) = mpsc::channel();
+
+        let mut results = thread::scope(|scope| {
+            for _ in 0..worker_count {
+                let worker_loader = self.clone();
+                let worker_sender = sender.clone();
+                let cursor = &next_index;
+
+                scope.spawn(move || loop {
+                    let index = cursor.fetch_add(1, Ordering::Relaxed);
+                    let Some(reference) = references.get(index) else {
+                        break;
+                    };
+
+                    let result = worker_loader.fetch(reference);
+                    if worker_sender.send((index, result)).is_err() {
+                        break;
+                    }
+                });
+            }
+
+            drop(sender);
+
+            let mut ordered: Vec<Option<Result<FetchedResource, ResourceError>>> =
+                (0..references.len()).map(|_| None).collect();
+            for (index, result) in receiver {
+                if let Some(slot) = ordered.get_mut(index) {
+                    *slot = Some(result);
+                }
+            }
+            ordered
+        });
+
+        results
+            .drain(..)
+            .map(|result| result.unwrap_or(Err(ResourceError::WorkerFailed)))
+            .collect()
     }
 
     pub fn resolve(base: &Url, reference: &str) -> Result<Url, ResourceError> {
@@ -306,6 +388,32 @@ fn discover_element(element: &Element, base: &Url, output: &mut Vec<ResourceRefe
 mod tests {
     use super::*;
     use crate::parse_html;
+
+    #[test]
+    fn fetch_many_returns_results_in_document_order() {
+        let loader = ResourceLoader::new(1024).unwrap();
+        let references = vec![
+            ResourceReference {
+                url: Url::parse("file:///first").unwrap(),
+                kind: ResourceKind::Image,
+            },
+            ResourceReference {
+                url: Url::parse("data:text/plain,second").unwrap(),
+                kind: ResourceKind::Stylesheet,
+            },
+        ];
+
+        let results = loader.fetch_many(&references, 4);
+        assert_eq!(results.len(), 2);
+        assert!(matches!(results[0], Err(ResourceError::UnsupportedScheme(ref scheme)) if scheme == "file"));
+        assert!(matches!(results[1], Err(ResourceError::UnsupportedScheme(ref scheme)) if scheme == "data"));
+    }
+
+    #[test]
+    fn fetch_many_handles_an_empty_resource_list() {
+        let loader = ResourceLoader::new(1024).unwrap();
+        assert!(loader.fetch_many(&[], 4).is_empty());
+    }
 
     #[test]
     fn resolves_relative_and_root_relative_urls() {

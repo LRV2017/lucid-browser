@@ -18,12 +18,13 @@ General-purpose libraries are used for the desktop UI, TLS/network transport, se
 - HTTP(S) document fetching through Lucid's own page-loading path.
 - A limited Lucid-owned HTML parser, mutable DOM node/document primitives, standalone event dispatch (capture/target/bubble), basic CSS parsing/cascade, vertical layout and native paint operations.
 - Bounded raster image decoding and selected linked stylesheet loading.
+- Shared keep-alive HTTP connection pooling, HTTP/2 support, compressed responses, and bounded parallel fetches for independent stylesheets/images (up to eight workers), preserving stylesheet order.
 - A small inline-script interpreter prototype with execution limits, basic variables/expressions/control flow, `console.log` and `document.title`.
 - Initial tuple-origin and CORS response-policy primitives plus an HTTPS-to-HTTP active-subresource check; these are not yet a complete Same-Origin Policy, Fetch or CORS implementation.
 - Initial filter-list-based network request blocking for top-level pages and the subresources currently loaded by the prototype.
 - Local profiles, bookmarks, history, downloads, themes and basic performance controls.
 
-These foundations are experimental. They are not a modern, standards-complete browser engine.
+These foundations are experimental. They are not a modern, standards-complete browser engine. Network optimizations are source-level changes awaiting Windows CI and real-site measurement; they do not establish Chrome-equivalent speed.
 
 ## Not implemented yet
 
