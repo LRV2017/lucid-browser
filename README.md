@@ -14,7 +14,8 @@ Lucid is an independent Windows desktop browser project. It embeds the Servo web
 
 - Native browser window, tabs, workspaces and address/search navigation.
 - Servo 0.9.0 is linked into the Lucid executable and is the renderer used for HTTP(S) documents.
-- Servo WebViews are embedded inside Lucid tabs; mouse, keyboard and wheel input are forwarded into the page.
+- Servo WebViews are embedded inside Lucid tabs; mouse, keyboard and wheel input are forwarded into the page. Page zoom is controlled by Servo so CSS layout and device-pixel ratio update together.
+- Servo is built with WebGL, WebGPU, WebXR, gamepad, clipboard and Brotli compression-stream features enabled where supported by the engine and host platform.
 - Lucid's existing ad/tracker request filter is connected to Servo's web-resource interception callback.
 - The former Lucid HTML/CSS/script prototype remains available for the internal `lucid://demo` page and experiments, not ordinary websites.
 - Initial tuple-origin and CORS response-policy primitives plus an HTTPS-to-HTTP active-subresource check; these are not yet a complete Same-Origin Policy, Fetch or CORS implementation.
@@ -23,7 +24,7 @@ Lucid is an independent Windows desktop browser project. It embeds the Servo web
 - No Lucid analytics or telemetry; browsing history, search queries and open-tab URLs are not persisted. Per-tab back/forward state exists only in memory.
 - Filter lists load from the local cache; remote filter-list refresh requires an explicit user action.
 
-Servo provides a much more complete web platform than Lucid's former prototype, but it is not a Chrome-equivalent browser engine. The current Lucid embedder uses GPU-backed offscreen rendering with a CPU readback bridge into egui, so throughput and animation performance are not yet representative of a hardware-accelerated browser.
+Servo provides a much more complete web platform than Lucid's former prototype, but it is not a Chrome-equivalent browser engine. The current Lucid embedder uses GPU-backed offscreen rendering with a CPU readback bridge into egui, so throughput and animation performance are not yet representative of a hardware-accelerated browser. Windows builds use the native Surfman/WGL path rather than Servo’s optional ANGLE/EGL `no-wgl` build path.
 
 ## Privacy
 
