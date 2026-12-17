@@ -784,11 +784,37 @@ impl LucidApp {
                         self.navigate("lucid://home", ctx.clone(), true);
                     }
 
+                    // Page zoom is owned by Servo so layout, CSS pixels and
+                    // devicePixelRatio stay in sync with the actual web document.
+                    if active_is_servo {
+                        let zoom = self.servo_host.as_ref()
+                            .and_then(|host| host.page_zoom(active_tab_id))
+                            .unwrap_or(1.0);
+                        if icon_button(ui, "−", true, "Zoom out").clicked() {
+                            if let Some(host) = self.servo_host.as_ref() {
+                                host.set_page_zoom(active_tab_id, zoom / 1.1);
+                            }
+                        }
+                        if ui.add(egui::Button::new(
+                            RichText::new(format!("{:.0}%", zoom * 100.0)).size(11.0).color(palette.text)
+                        ).fill(palette.surface_raised).stroke(Stroke::NONE).corner_radius(8))
+                            .on_hover_text("Reset page zoom").clicked() {
+                            if let Some(host) = self.servo_host.as_ref() {
+                                host.set_page_zoom(active_tab_id, 1.0);
+                            }
+                        }
+                        if icon_button(ui, "+", true, "Zoom in").clicked() {
+                            if let Some(host) = self.servo_host.as_ref() {
+                                host.set_page_zoom(active_tab_id, zoom * 1.1);
+                            }
+                        }
+                    }
+
                     ui.add_space(3.0);
                     let focus_address = self.address_focus_requested
                         || ui.input(|i| i.key_pressed(egui::Key::L) && i.modifiers.ctrl);
                     self.address_focus_requested = false;
-                    let address_width = (ui.available_width() - 142.0).max(180.0);
+                    let address_width = (ui.available_width() - 250.0).max(140.0);
                     Frame::new()
                         .fill(palette.background)
                         .stroke(Stroke::new(1.0, palette.border))
