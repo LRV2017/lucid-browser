@@ -16,7 +16,7 @@ sysinfo = "0.40.4"
 adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 
 # Servo is Lucid's independent HTML/CSS/JavaScript renderer (not Chromium/WebView2).
-servo = { version = "0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "clipboard", "js_jit", "harfrust", "webgl", "webgpu", "subtlecrypto", "no-wgl"] }
+servo = { version = "0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "clipboard", "js_jit", "harfrust", "webgl", "webgpu", "subtlecrypto", "brotli-compression-stream", "gamepad", "webxr"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 dpi = "0.1"
 http = "1.4"
