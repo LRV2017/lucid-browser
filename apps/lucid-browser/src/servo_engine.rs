@@ -21,7 +21,7 @@ use dpi::PhysicalSize;
 use eframe::egui;
 use servo::{
     InputEvent, Key, KeyState, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, NamedKey, OffscreenRenderingContext, RenderingContext, Servo, ServoBuilder,
+    MouseMoveEvent, NamedKey, RenderingContext, Servo, ServoBuilder,
     WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate,
     WindowRenderingContext,
     WheelDelta, WheelEvent, WheelMode,
@@ -239,7 +239,7 @@ impl ServoHost {
         // Two frames are enough to absorb brief UI scheduling jitter without
         // allowing large RGBA screenshots to accumulate in memory.
         let (frame_tx, frame_rx) = mpsc::sync_channel(2);
-        Self {
+        Ok(Self {
             servo,
             views: BTreeMap::new(),
             frame_rx,
