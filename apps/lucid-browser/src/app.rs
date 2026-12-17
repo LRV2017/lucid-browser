@@ -1377,8 +1377,10 @@ impl LucidApp {
             .size(11.0).color(palette.muted));
         ui.add_space(16.0);
         ui.label(RichText::new("ENGINE STATUS").size(10.0).strong().color(palette.muted));
-        ui.label(RichText::new("Servo 0.9.0 · HTML / CSS / JavaScript").color(palette.text));
-        ui.label(RichText::new("Servo renders HTTP(S) pages inside Lucid tabs. Lucid retains the native browser interface and privacy controls.")
+        ui.label(RichText::new("Servo 0.9.0 · GPU-backed OpenGL · HTML / CSS / JavaScript").color(palette.text));
+        ui.label(RichText::new("HTTP(S) pages render through Servo's native Surfman GPU context into offscreen GPU framebuffers. Lucid retains the native browser interface and privacy controls.")
+            .size(11.0).color(palette.muted));
+        ui.label(RichText::new("Completed frames are currently read back into egui textures. A zero-copy shared-GPU presentation path and Windows runtime performance verification are still pending.")
             .size(11.0).color(palette.muted));
         ui.label(RichText::new("Internal lucid://demo pages still use the experimental Lucid renderer. HTTP(S) websites use Servo.")
             .size(11.0).color(palette.muted));
