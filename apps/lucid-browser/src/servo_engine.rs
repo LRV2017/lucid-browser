@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, SyncSender},
         Arc,
     },
     time::Duration,
@@ -53,14 +53,21 @@ impl servo::EventLoopWaker for ServoEventLoopWaker {
 struct LucidWebViewDelegate {
     tab_id: u64,
     context: egui::Context,
-    frame_tx: Sender<ServoFrame>,
+    frame_tx: SyncSender<ServoFrame>,
     capture_pending: Arc<AtomicBool>,
     animating: Arc<AtomicBool>,
     adblocker: AdBlockService,
+    visible: Arc<AtomicBool>,
 }
 
 impl WebViewDelegate for LucidWebViewDelegate {
     fn notify_new_frame_ready(&self, webview: WebView) {
+        // Hidden tabs do not need paint or screenshot readback. This avoids
+        // spending CPU/GPU time on pages the user cannot currently see.
+        if !self.visible.load(Ordering::Acquire) {
+            return;
+        }
+
         let rendering_context = webview.rendering_context();
         let _ = rendering_context.make_current();
         webview.paint();
@@ -84,7 +91,9 @@ impl WebViewDelegate for LucidWebViewDelegate {
             pending.store(false, Ordering::Release);
             if let Ok(image) = result {
                 let (width, height) = image.dimensions();
-                let _ = sender.send(ServoFrame {
+                // Never let slow UI uploads build a backlog of stale frames.
+                // A newer frame is more useful than displaying an old one late.
+                let _ = sender.try_send(ServoFrame {
                     tab_id,
                     width: width as usize,
                     height: height as usize,
@@ -96,8 +105,10 @@ impl WebViewDelegate for LucidWebViewDelegate {
     }
 
     fn notify_animating_changed(&self, _webview: WebView, animating: bool) {
-        self.animating.store(animating, Ordering::Release);
-        if animating {
+        if self.visible.load(Ordering::Acquire) {
+            self.animating.store(animating, Ordering::Release);
+        }
+        if animating && self.visible.load(Ordering::Acquire) {
             self.context.request_repaint_after(Duration::from_millis(16));
         } else {
             self.context.request_repaint();
@@ -162,6 +173,7 @@ struct ServoTabView {
     texture: Option<egui::TextureHandle>,
     width: u32,
     height: u32,
+    visible: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug)]
@@ -201,7 +213,9 @@ impl ServoHost {
             .event_loop_waker(Box::new(ServoEventLoopWaker(context)))
             .build();
 
-        let (frame_tx, frame_rx) = mpsc::channel();
+        // Two frames are enough to absorb brief UI scheduling jitter without
+        // allowing large RGBA screenshots to accumulate in memory.
+        let (frame_tx, frame_rx) = mpsc::sync_channel(2);
         Self {
             servo,
             views: BTreeMap::new(),
@@ -234,6 +248,7 @@ impl ServoHost {
             .map_err(|error| format!("Could not create Servo rendering surface: {error:?}"))?;
         let rendering_context: Rc<dyn RenderingContext> = Rc::new(rendering_context);
 
+        let visible = Arc::new(AtomicBool::new(true));
         let delegate: Rc<dyn WebViewDelegate> = Rc::new(LucidWebViewDelegate {
             tab_id,
             context,
@@ -241,6 +256,7 @@ impl ServoHost {
             capture_pending: Arc::new(AtomicBool::new(false)),
             animating: self.animating.clone(),
             adblocker,
+            visible: visible.clone(),
         });
 
         let scale_factor = euclid::Scale::new(context.pixels_per_point());
@@ -258,6 +274,7 @@ impl ServoHost {
                 texture: None,
                 width,
                 height,
+                visible,
             },
         );
         Ok(())
@@ -266,8 +283,10 @@ impl ServoHost {
     pub fn deactivate(&mut self) {
         if let Some(previous_id) = self.active_tab_id.take() {
             if let Some(previous) = self.views.get(&previous_id) {
+                previous.visible.store(false, Ordering::Release);
                 previous.webview.hide();
             }
+            self.animating.store(false, Ordering::Release);
         }
     }
 
@@ -276,9 +295,12 @@ impl ServoHost {
             return;
         }
         if let Some(previous) = self.active_tab_id.and_then(|id| self.views.get(&id)) {
+            previous.visible.store(false, Ordering::Release);
             previous.webview.hide();
         }
+        self.animating.store(false, Ordering::Release);
         if let Some(current) = self.views.get(&tab_id) {
+            current.visible.store(true, Ordering::Release);
             current.webview.show();
         }
         self.active_tab_id = Some(tab_id);
@@ -286,6 +308,7 @@ impl ServoHost {
 
     pub fn close_tab(&mut self, tab_id: u64) {
         if let Some(view) = self.views.remove(&tab_id) {
+            view.visible.store(false, Ordering::Release);
             view.webview.hide();
         }
         if self.active_tab_id == Some(tab_id) {
